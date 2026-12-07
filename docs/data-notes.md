@@ -1,0 +1,37 @@
+# Data notes (profiled locally with DuckDB, 2026-12-07)
+
+Source: `criteo/criteo-attribution-dataset` on Hugging Face, commit `904188a`.
+SHA256 `94ac7a465564349bc7ba008602211d5990a3c53cc133abc0aadef61ea2391a98` (matches the published hash).
+
+## Shape
+
+| Measure | Value |
+|---|---|
+| Impressions | 16,468,027 |
+| Campaigns | 675 |
+| Users | 6,142,256 |
+| Clicks | 5,947,563 |
+| Distinct `conversion_id` | 435,810 |
+| Conversions with Criteo credit | 236,331 (54%) |
+| Total cost (transformed units) | 4,829.34 |
+
+The dataset README says "45K conversions". The file has 435,810 distinct conversion IDs. Treat the README figure as wrong or stale, and use the file.
+
+## What the fields mean in practice
+
+- `conversion = 1` appears only on clicked impressions. There is no view-through signal.
+- 99.3% of conversions touch one campaign only (2,849 touch two, 10 touch three). Campaigns look like separate advertisers.
+- `attribution` is set per impression. It says whether the advertiser credited the conversion to Criteo, not which Criteo campaign gets the credit. 46% of conversions get no Criteo credit, so another channel won them.
+
+## Consequence for the attribution comparison
+
+An equal-credit split across clicks inside a path changes almost nothing at campaign level, because paths rarely cross campaigns. The comparison with real signal is:
+
+- **Post-click view:** every conversion that followed a click (what the vendor's own reporting tends to show).
+- **Credited view:** only conversions the advertiser credited to Criteo (what the advertiser pays for and trusts).
+
+Among the 490 campaigns with at least 30 credited conversions (94% of spend):
+
+- Credited share of post-click conversions: p10 26%, median 49%, p90 77%.
+- 159 of 490 campaigns change CPA quartile between the two views; 11 move two or more quartiles.
+- CPA correlation between views: 0.91. Close overall, different at the margin where budget moves.

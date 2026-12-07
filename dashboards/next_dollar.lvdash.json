@@ -1,0 +1,885 @@
+{
+ "datasets": [
+  {
+   "name": "ds_campaigns",
+   "displayName": "Campaigns",
+   "queryLines": [
+    "SELECT g.campaign, g.spend_usd, g.post_click_conversions, g.credited_conversions, g.credit_share,\n",
+    "       g.cpa_post_click, g.cpa_credited, g.cpa_rank_post_click, g.cpa_rank_credited,\n",
+    "       g.cpa_quartile_post_click, g.cpa_quartile_credited, s.verdict,\n",
+    "       p.spend_after AS rebalance_spend, p.spend_change AS rebalance_change,\n",
+    "       CASE WHEN p.spend_change > 1 THEN 'Raise' WHEN p.spend_change < -1 THEN 'Cut' ELSE 'Hold' END AS rebalance_action\n",
+    "FROM campaign_economics_gold g\n",
+    "JOIN attribution_swing_gold s USING (campaign_id)\n",
+    "JOIN reallocation_plan_gold p ON p.campaign_id = g.campaign_id AND p.scenario = 'rebalance' AND p.elasticity = 0.5\n",
+    "WHERE g.reliable\n"
+   ]
+  },
+  {
+   "name": "ds_kpi",
+   "displayName": "Headline numbers",
+   "queryLines": [
+    "WITH e AS (SELECT SUM(spend_usd) AS spend, SUM(credited_conversions) AS credited, SUM(post_click_conversions) AS post_click FROM campaign_economics_gold),\n",
+    "r AS (SELECT * FROM reallocation_summary_gold WHERE elasticity = 0.5)\n",
+    "SELECT e.spend / e.credited AS cpa_credited,\n",
+    "       e.credited / e.post_click AS credit_share,\n",
+    "       (SELECT extra_credited FROM r WHERE scenario = 'rebalance') AS rebalance_gain,\n",
+    "       (SELECT extra_credited / credited_before FROM r WHERE scenario = 'rebalance') AS rebalance_gain_pct,\n",
+    "       (SELECT dollars_moved FROM r WHERE scenario = 'rebalance') AS rebalance_dollars_moved,\n",
+    "       (SELECT marginal_cpa_next_100k FROM r WHERE scenario = 'next_100k') AS marginal_cpa_next_100k,\n",
+    "       (SELECT marginal_cpa_next_100k FROM r WHERE scenario = 'next_100k_vendor_view') AS marginal_cpa_vendor_view\n",
+    "FROM e\n"
+   ]
+  },
+  {
+   "name": "ds_scenarios",
+   "displayName": "Next $100K scenarios",
+   "queryLines": [
+    "SELECT concat('b = ', cast(elasticity AS string)) AS elasticity_label,\n",
+    "       CASE optimized_on WHEN 'credited' THEN 'Allocated on credited CPA' ELSE 'Allocated on vendor post-click CPA' END AS allocation_rule,\n",
+    "       extra_credited_vs_rebalance AS credited_from_next_100k,\n",
+    "       marginal_cpa_next_100k\n",
+    "FROM reallocation_summary_gold\n",
+    "WHERE scenario LIKE 'next_100k%'\n",
+    "ORDER BY elasticity, optimized_on\n"
+   ]
+  },
+  {
+   "name": "ds_verdict",
+   "displayName": "Attribution swing",
+   "queryLines": [
+    "SELECT verdict, COUNT(*) AS campaigns, SUM(spend_usd) AS spend_usd\n",
+    "FROM attribution_swing_gold GROUP BY verdict\n"
+   ]
+  }
+ ],
+ "pages": [
+  {
+   "name": "overview",
+   "displayName": "Next dollar",
+   "pageType": "PAGE_TYPE_CANVAS",
+   "layoutVersion": "GRID_V1",
+   "layout": [
+    {
+     "widget": {
+      "name": "header",
+      "multilineTextboxSpec": {
+       "lines": [
+        "# Where should the next dollar go?\n\n487 display campaigns, 30 days, real Criteo traffic (anonymized; spend indexed so the month totals $1M). **Credited** conversions are the ones the advertiser credited to Criteo. **Post-click** conversions are every conversion after a click, which is closer to what a vendor report shows. Only 54% of post-click conversions were credited, and the share swings from 26% to 77% by campaign. Reallocation assumes diminishing returns (conversions grow with spend^0.5) and keeps each campaign within 50% to 150% of today's spend."
+       ]
+      }
+     },
+     "position": {
+      "x": 0,
+      "y": 0,
+      "width": 12,
+      "height": 3
+     }
+    },
+    {
+     "widget": {
+      "name": "kpi-cpa",
+      "queries": [
+       {
+        "name": "main_query",
+        "query": {
+         "datasetName": "ds_kpi",
+         "fields": [
+          {
+           "name": "cpa_credited",
+           "expression": "`cpa_credited`"
+          }
+         ],
+         "disaggregated": true
+        }
+       }
+      ],
+      "spec": {
+       "version": 2,
+       "widgetType": "counter",
+       "encodings": {
+        "value": {
+         "fieldName": "cpa_credited",
+         "format": {
+          "type": "number-currency",
+          "currencyCode": "USD",
+          "decimalPlaces": {
+           "type": "exact",
+           "places": 2
+          }
+         }
+        }
+       },
+       "frame": {
+        "title": "Credited CPA today",
+        "showTitle": true,
+        "showDescription": true,
+        "description": "Spend / conversions the advertiser credited"
+       }
+      }
+     },
+     "position": {
+      "x": 0,
+      "y": 3,
+      "width": 3,
+      "height": 3
+     }
+    },
+    {
+     "widget": {
+      "name": "kpi-credit-share",
+      "queries": [
+       {
+        "name": "main_query",
+        "query": {
+         "datasetName": "ds_kpi",
+         "fields": [
+          {
+           "name": "credit_share",
+           "expression": "`credit_share`"
+          }
+         ],
+         "disaggregated": true
+        }
+       }
+      ],
+      "spec": {
+       "version": 2,
+       "widgetType": "counter",
+       "encodings": {
+        "value": {
+         "fieldName": "credit_share",
+         "format": {
+          "type": "number-percent",
+          "decimalPlaces": {
+           "type": "max",
+           "places": 0
+          }
+         }
+        }
+       },
+       "frame": {
+        "title": "Share of conversions credited",
+        "showTitle": true,
+        "showDescription": true,
+        "description": "Credited / post-click conversions"
+       }
+      }
+     },
+     "position": {
+      "x": 3,
+      "y": 3,
+      "width": 3,
+      "height": 3
+     }
+    },
+    {
+     "widget": {
+      "name": "kpi-rebalance",
+      "queries": [
+       {
+        "name": "main_query",
+        "query": {
+         "datasetName": "ds_kpi",
+         "fields": [
+          {
+           "name": "rebalance_gain",
+           "expression": "`rebalance_gain`"
+          }
+         ],
+         "disaggregated": true
+        }
+       }
+      ],
+      "spec": {
+       "version": 2,
+       "widgetType": "counter",
+       "encodings": {
+        "value": {
+         "fieldName": "rebalance_gain",
+         "format": {
+          "type": "number-plain",
+          "abbreviation": "compact",
+          "decimalPlaces": {
+           "type": "max",
+           "places": 1
+          }
+         }
+        }
+       },
+       "frame": {
+        "title": "Conversions gained by rebalancing",
+        "showTitle": true,
+        "showDescription": true,
+        "description": "Same budget, about $200K moved"
+       }
+      }
+     },
+     "position": {
+      "x": 6,
+      "y": 3,
+      "width": 3,
+      "height": 3
+     }
+    },
+    {
+     "widget": {
+      "name": "kpi-marginal",
+      "queries": [
+       {
+        "name": "main_query",
+        "query": {
+         "datasetName": "ds_kpi",
+         "fields": [
+          {
+           "name": "marginal_cpa_next_100k",
+           "expression": "`marginal_cpa_next_100k`"
+          }
+         ],
+         "disaggregated": true
+        }
+       }
+      ],
+      "spec": {
+       "version": 2,
+       "widgetType": "counter",
+       "encodings": {
+        "value": {
+         "fieldName": "marginal_cpa_next_100k",
+         "format": {
+          "type": "number-currency",
+          "currencyCode": "USD",
+          "decimalPlaces": {
+           "type": "exact",
+           "places": 2
+          }
+         }
+        }
+       },
+       "frame": {
+        "title": "Cost of the next $100K, per conversion",
+        "showTitle": true,
+        "showDescription": true,
+        "description": "After rebalancing. Average is $4.23"
+       }
+      }
+     },
+     "position": {
+      "x": 9,
+      "y": 3,
+      "width": 3,
+      "height": 3
+     }
+    },
+    {
+     "widget": {
+      "name": "swing-scatter",
+      "queries": [
+       {
+        "name": "main_query",
+        "query": {
+         "datasetName": "ds_campaigns",
+         "fields": [
+          {
+           "name": "cpa_rank_post_click",
+           "expression": "`cpa_rank_post_click`"
+          },
+          {
+           "name": "cpa_rank_credited",
+           "expression": "`cpa_rank_credited`"
+          },
+          {
+           "name": "verdict",
+           "expression": "`verdict`"
+          },
+          {
+           "name": "spend_usd",
+           "expression": "`spend_usd`"
+          },
+          {
+           "name": "campaign",
+           "expression": "`campaign`"
+          }
+         ],
+         "disaggregated": true
+        }
+       }
+      ],
+      "spec": {
+       "version": 3,
+       "widgetType": "scatter",
+       "encodings": {
+        "x": {
+         "fieldName": "cpa_rank_post_click",
+         "scale": {
+          "type": "quantitative"
+         },
+         "displayName": "CPA rank, vendor post-click view (1 = cheapest)"
+        },
+        "y": {
+         "fieldName": "cpa_rank_credited",
+         "scale": {
+          "type": "quantitative"
+         },
+         "displayName": "CPA rank, advertiser credited view"
+        },
+        "color": {
+         "fieldName": "verdict",
+         "scale": {
+          "type": "categorical",
+          "mappings": [
+           {
+            "value": "Looks better in vendor report",
+            "color": "#D1495B"
+           },
+           {
+            "value": "Looks worse in vendor report",
+            "color": "#2A9D8F"
+           },
+           {
+            "value": "Same in both",
+            "color": "#9AA5B1"
+           }
+          ]
+         },
+         "displayName": "Quartile change"
+        },
+        "size": {
+         "fieldName": "spend_usd",
+         "scale": {
+          "type": "quantitative"
+         },
+         "displayName": "Spend"
+        },
+        "extra": [
+         {
+          "fieldName": "campaign",
+          "displayName": "Campaign"
+         }
+        ]
+       },
+       "frame": {
+        "title": "Same campaigns, two rankings",
+        "showTitle": true,
+        "showDescription": true,
+        "description": "Points off the diagonal rank differently depending on whose conversion count you trust. Red = looks better in the vendor report than in the advertiser's books."
+       }
+      }
+     },
+     "position": {
+      "x": 0,
+      "y": 6,
+      "width": 7,
+      "height": 7
+     }
+    },
+    {
+     "widget": {
+      "name": "swing-bar",
+      "queries": [
+       {
+        "name": "main_query",
+        "query": {
+         "datasetName": "ds_verdict",
+         "fields": [
+          {
+           "name": "verdict",
+           "expression": "`verdict`"
+          },
+          {
+           "name": "spend_usd",
+           "expression": "`spend_usd`"
+          },
+          {
+           "name": "campaigns",
+           "expression": "`campaigns`"
+          }
+         ],
+         "disaggregated": true
+        }
+       }
+      ],
+      "spec": {
+       "version": 3,
+       "widgetType": "bar",
+       "encodings": {
+        "x": {
+         "fieldName": "spend_usd",
+         "scale": {
+          "type": "quantitative"
+         },
+         "displayName": "Spend",
+         "format": {
+          "type": "number-currency",
+          "currencyCode": "USD",
+          "abbreviation": "compact",
+          "decimalPlaces": {
+           "type": "max",
+           "places": 0
+          }
+         }
+        },
+        "y": {
+         "fieldName": "verdict",
+         "scale": {
+          "type": "categorical"
+         },
+         "displayName": "CPA quartile, vendor vs advertiser"
+        },
+        "color": {
+         "fieldName": "verdict",
+         "scale": {
+          "type": "categorical",
+          "mappings": [
+           {
+            "value": "Looks better in vendor report",
+            "color": "#D1495B"
+           },
+           {
+            "value": "Looks worse in vendor report",
+            "color": "#2A9D8F"
+           },
+           {
+            "value": "Same in both",
+            "color": "#9AA5B1"
+           }
+          ]
+         }
+        },
+        "label": {
+         "show": true
+        },
+        "extra": [
+         {
+          "fieldName": "campaigns",
+          "displayName": "Campaigns"
+         }
+        ]
+       },
+       "frame": {
+        "title": "Spend that changes CPA quartile",
+        "showTitle": true,
+        "showDescription": true,
+        "description": "$197K sits in campaigns that look better in the vendor report than in the advertiser's books."
+       }
+      }
+     },
+     "position": {
+      "x": 7,
+      "y": 6,
+      "width": 5,
+      "height": 7
+     }
+    },
+    {
+     "widget": {
+      "name": "next-100k",
+      "queries": [
+       {
+        "name": "main_query",
+        "query": {
+         "datasetName": "ds_scenarios",
+         "fields": [
+          {
+           "name": "elasticity_label",
+           "expression": "`elasticity_label`"
+          },
+          {
+           "name": "allocation_rule",
+           "expression": "`allocation_rule`"
+          },
+          {
+           "name": "credited_from_next_100k",
+           "expression": "`credited_from_next_100k`"
+          }
+         ],
+         "disaggregated": true
+        }
+       }
+      ],
+      "spec": {
+       "version": 3,
+       "widgetType": "bar",
+       "mark": {
+        "layout": "group"
+       },
+       "encodings": {
+        "x": {
+         "fieldName": "elasticity_label",
+         "scale": {
+          "type": "categorical"
+         },
+         "displayName": "Assumed diminishing returns"
+        },
+        "y": {
+         "fieldName": "credited_from_next_100k",
+         "scale": {
+          "type": "quantitative"
+         },
+         "displayName": "Credited conversions from the next $100K",
+         "format": {
+          "type": "number-plain",
+          "abbreviation": "compact",
+          "decimalPlaces": {
+           "type": "max",
+           "places": 1
+          }
+         }
+        },
+        "color": {
+         "fieldName": "allocation_rule",
+         "scale": {
+          "type": "categorical",
+          "mappings": [
+           {
+            "value": "Allocated on credited CPA",
+            "color": "#2A9D8F"
+           },
+           {
+            "value": "Allocated on vendor post-click CPA",
+            "color": "#D1495B"
+           }
+          ]
+         },
+         "displayName": "Rule"
+        },
+        "label": {
+         "show": true
+        }
+       },
+       "frame": {
+        "title": "The next $100K: whose numbers you optimize on",
+        "showTitle": true,
+        "showDescription": true,
+        "description": "Allocating by the vendor's post-click CPA buys 36-40% fewer credited conversions than allocating by credited CPA."
+       }
+      }
+     },
+     "position": {
+      "x": 0,
+      "y": 13,
+      "width": 6,
+      "height": 6
+     }
+    },
+    {
+     "widget": {
+      "name": "rebalance-moves",
+      "queries": [
+       {
+        "name": "main_query",
+        "query": {
+         "datasetName": "ds_campaigns",
+         "fields": [
+          {
+           "name": "campaign",
+           "expression": "`campaign`"
+          },
+          {
+           "name": "rebalance_change",
+           "expression": "`rebalance_change`"
+          },
+          {
+           "name": "rebalance_action",
+           "expression": "`rebalance_action`"
+          }
+         ],
+         "disaggregated": true,
+         "orders": [
+          {
+           "direction": "ASC",
+           "expression": "`rebalance_change`"
+          }
+         ]
+        }
+       }
+      ],
+      "spec": {
+       "version": 3,
+       "widgetType": "bar",
+       "encodings": {
+        "x": {
+         "fieldName": "campaign",
+         "scale": {
+          "type": "categorical",
+          "sort": {
+           "by": "value"
+          }
+         },
+         "displayName": "Campaign"
+        },
+        "y": {
+         "fieldName": "rebalance_change",
+         "scale": {
+          "type": "quantitative"
+         },
+         "displayName": "Spend change",
+         "format": {
+          "type": "number-currency",
+          "currencyCode": "USD",
+          "abbreviation": "compact",
+          "decimalPlaces": {
+           "type": "max",
+           "places": 0
+          }
+         }
+        },
+        "color": {
+         "fieldName": "rebalance_action",
+         "scale": {
+          "type": "categorical",
+          "mappings": [
+           {
+            "value": "Raise",
+            "color": "#2A9D8F"
+           },
+           {
+            "value": "Cut",
+            "color": "#D1495B"
+           },
+           {
+            "value": "Hold",
+            "color": "#9AA5B1"
+           }
+          ]
+         },
+         "displayName": "Action"
+        }
+       },
+       "frame": {
+        "title": "Rebalance plan: spend change by campaign",
+        "showTitle": true,
+        "showDescription": true,
+        "description": "Same budget. Money moves from high to low marginal CPA, within 50-150% of current spend."
+       }
+      }
+     },
+     "position": {
+      "x": 6,
+      "y": 13,
+      "width": 6,
+      "height": 6
+     }
+    },
+    {
+     "widget": {
+      "name": "campaign-table",
+      "queries": [
+       {
+        "name": "main_query",
+        "query": {
+         "datasetName": "ds_campaigns",
+         "fields": [
+          {
+           "name": "campaign",
+           "expression": "`campaign`"
+          },
+          {
+           "name": "spend_usd",
+           "expression": "`spend_usd`"
+          },
+          {
+           "name": "post_click_conversions",
+           "expression": "`post_click_conversions`"
+          },
+          {
+           "name": "credited_conversions",
+           "expression": "`credited_conversions`"
+          },
+          {
+           "name": "credit_share",
+           "expression": "`credit_share`"
+          },
+          {
+           "name": "cpa_post_click",
+           "expression": "`cpa_post_click`"
+          },
+          {
+           "name": "cpa_credited",
+           "expression": "`cpa_credited`"
+          },
+          {
+           "name": "verdict",
+           "expression": "`verdict`"
+          },
+          {
+           "name": "rebalance_action",
+           "expression": "`rebalance_action`"
+          },
+          {
+           "name": "rebalance_spend",
+           "expression": "`rebalance_spend`"
+          }
+         ],
+         "disaggregated": true
+        }
+       }
+      ],
+      "spec": {
+       "version": 2,
+       "widgetType": "table",
+       "encodings": {
+        "columns": [
+         {
+          "fieldName": "campaign",
+          "displayName": "Campaign"
+         },
+         {
+          "fieldName": "spend_usd",
+          "displayName": "Spend",
+          "format": {
+           "type": "number-currency",
+           "currencyCode": "USD",
+           "abbreviation": "compact",
+           "decimalPlaces": {
+            "type": "max",
+            "places": 0
+           }
+          }
+         },
+         {
+          "fieldName": "post_click_conversions",
+          "displayName": "Post-click conv.",
+          "format": {
+           "type": "number",
+           "decimalPlaces": {
+            "type": "exact",
+            "places": 0
+           }
+          }
+         },
+         {
+          "fieldName": "credited_conversions",
+          "displayName": "Credited conv.",
+          "format": {
+           "type": "number",
+           "decimalPlaces": {
+            "type": "exact",
+            "places": 0
+           }
+          }
+         },
+         {
+          "fieldName": "credit_share",
+          "displayName": "Credit share",
+          "format": {
+           "type": "number-percent",
+           "decimalPlaces": {
+            "type": "max",
+            "places": 0
+           }
+          }
+         },
+         {
+          "fieldName": "cpa_post_click",
+          "displayName": "CPA (post-click)",
+          "format": {
+           "type": "number-currency",
+           "currencyCode": "USD",
+           "decimalPlaces": {
+            "type": "exact",
+            "places": 2
+           }
+          }
+         },
+         {
+          "fieldName": "cpa_credited",
+          "displayName": "CPA (credited)",
+          "format": {
+           "type": "number-currency",
+           "currencyCode": "USD",
+           "decimalPlaces": {
+            "type": "exact",
+            "places": 2
+           }
+          }
+         },
+         {
+          "fieldName": "verdict",
+          "displayName": "Vendor vs advertiser"
+         },
+         {
+          "fieldName": "rebalance_action",
+          "displayName": "Rebalance"
+         },
+         {
+          "fieldName": "rebalance_spend",
+          "displayName": "Spend after rebalance",
+          "format": {
+           "type": "number-currency",
+           "currencyCode": "USD",
+           "abbreviation": "compact",
+           "decimalPlaces": {
+            "type": "max",
+            "places": 0
+           }
+          }
+         }
+        ]
+       },
+       "frame": {
+        "title": "Campaign detail (487 campaigns with 30+ credited conversions)",
+        "showTitle": true
+       }
+      }
+     },
+     "position": {
+      "x": 0,
+      "y": 19,
+      "width": 12,
+      "height": 8
+     }
+    },
+    {
+     "widget": {
+      "name": "footer",
+      "multilineTextboxSpec": {
+       "lines": [
+        "Data: Criteo Attribution Modeling for Bidding dataset (Diemert et al. 2017), CC BY-NC-SA 4.0. Campaign IDs are anonymized and cost is a transformed unit; results show method, not findings about real advertisers. Diminishing-returns exponent is assumed; see the reallocation notebook for b = 0.3 and 0.7."
+       ]
+      }
+     },
+     "position": {
+      "x": 0,
+      "y": 27,
+      "width": 12,
+      "height": 2
+     }
+    }
+   ]
+  }
+ ],
+ "uiSettings": {
+  "theme": {
+   "canvasBackgroundColor": {
+    "light": "#F7F7F5",
+    "dark": "#1A1D21"
+   },
+   "widgetBackgroundColor": {
+    "light": "#FFFFFF",
+    "dark": "#22262B"
+   },
+   "widgetBorderColor": {
+    "light": "#E6E6E3",
+    "dark": "#2E3338"
+   },
+   "fontColor": {
+    "light": "#1A1D21",
+    "dark": "#E8EAED"
+   },
+   "selectionColor": {
+    "light": "#2272B4",
+    "dark": "#8ACAFF"
+   },
+   "visualizationColors": [
+    "#2A9D8F",
+    "#D1495B",
+    "#9AA5B1",
+    "#264653",
+    "#E9C46A",
+    "#F4A261"
+   ],
+   "widgetHeaderAlignment": "LEFT"
+  }
+ }
+}

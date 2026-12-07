@@ -1,0 +1,362 @@
+{
+ "version": 2,
+ "config": {
+  "sample_questions": [
+   {
+    "id": "a0000000000000000000000000000001",
+    "question": [
+     "Where should the next $100K go?"
+    ]
+   },
+   {
+    "id": "a0000000000000000000000000000002",
+    "question": [
+     "Which campaigns look better in the vendor report than in our own books?"
+    ]
+   },
+   {
+    "id": "a0000000000000000000000000000003",
+    "question": [
+     "How many more credited conversions do we get if we rebalance the current budget?"
+    ]
+   },
+   {
+    "id": "a0000000000000000000000000000004",
+    "question": [
+     "Which 10 campaigns should we cut first?"
+    ]
+   },
+   {
+    "id": "a0000000000000000000000000000005",
+    "question": [
+     "What does the next $100K cost per credited conversion, and how sure are we?"
+    ]
+   },
+   {
+    "id": "a0000000000000000000000000000006",
+    "question": [
+     "What if we added $250K and let the best campaigns double?"
+    ]
+   },
+   {
+    "id": "a0000000000000000000000000000007",
+    "question": [
+     "If finance cuts $150K, where should it come from?"
+    ]
+   }
+  ]
+ },
+ "data_sources": {
+  "tables": [
+   {
+    "identifier": "workspace.next_dollar.attribution_swing_gold"
+   },
+   {
+    "identifier": "workspace.next_dollar.campaign_economics_gold",
+    "column_configs": [
+     {
+      "column_name": "campaign",
+      "description": [
+       "Readable campaign label. C001 is the largest spender."
+      ],
+      "synonyms": [
+       "campaign name",
+       "campaign label"
+      ]
+     },
+     {
+      "column_name": "campaign_id",
+      "description": [
+       "Anonymized Criteo campaign id. Prefer the campaign label in answers."
+      ]
+     },
+     {
+      "column_name": "cpa_credited",
+      "synonyms": [
+       "CPA",
+       "cost per acquisition",
+       "cost per conversion",
+       "real CPA"
+      ]
+     },
+     {
+      "column_name": "cpa_post_click",
+      "synonyms": [
+       "vendor CPA",
+       "post-click CPA",
+       "platform-reported CPA"
+      ]
+     },
+     {
+      "column_name": "credit_share",
+      "synonyms": [
+       "credit rate",
+       "attribution rate"
+      ]
+     },
+     {
+      "column_name": "credited_conversions",
+      "synonyms": [
+       "conversions",
+       "credited conversions",
+       "attributed conversions"
+      ]
+     },
+     {
+      "column_name": "post_click_conversions",
+      "synonyms": [
+       "vendor conversions",
+       "post-click conversions",
+       "platform conversions"
+      ]
+     },
+     {
+      "column_name": "spend_usd",
+      "description": [
+       "Indexed spend: the 30-day total across all campaigns is $1,000,000."
+      ],
+      "synonyms": [
+       "spend",
+       "cost",
+       "budget"
+      ]
+     }
+    ]
+   },
+   {
+    "identifier": "workspace.next_dollar.daily_trend_gold"
+   },
+   {
+    "identifier": "workspace.next_dollar.reallocation_plan_gold"
+   },
+   {
+    "identifier": "workspace.next_dollar.reallocation_summary_gold"
+   }
+  ]
+ },
+ "instructions": {
+  "text_instructions": [
+   {
+    "id": "b0000000000000000000000000000001",
+    "content": [
+     "This space answers budget questions for a marketing leader over 30 days of anonymized Criteo display campaigns.",
+     "Spend columns (spend_usd, spend_before, spend_after, spend_change) are indexed: the 30-day total is rescaled to $1,000,000. Always say 'indexed' when quoting dollar amounts.",
+     "'Conversions' or 'CPA' without a qualifier means the credited view (credited_conversions, cpa_credited): conversions the advertiser credited to Criteo. 'Vendor view', 'vendor report' or 'post-click' means post_click_conversions and cpa_post_click.",
+     "Portfolio totals and overall ratios (overall CPA, overall credit share, total spend, largest spender) use ALL campaigns: never filter by reliable for these.",
+     "Only when listing or ranking campaigns by a ratio (CPA, credit share), filter campaign_economics_gold to reliable = true (at least 30 credited conversions), unless the user asks for all campaigns.",
+     "In reallocation tables, use elasticity = 0.5 as the central case. When asked how sure we are, show 0.3 and 0.7 as the range and say the elasticity is an assumption, not an estimate.",
+     "'Where should the next $100K go' means the per-campaign difference in spend_after between scenario 'next_100k' and scenario 'rebalance' at the same elasticity.",
+     "Refer to campaigns by the campaign label (C001 = largest spender), not campaign_id.",
+     "For any budget what-if (a different amount, a cut, a different cap, allowing pauses, a different elasticity, or optimizing on the vendor report), call the functions instead of the reallocation tables: budget_summary(extra_budget, elasticity, max_scale, min_scale, optimize_on) for the headline, plan_budget(...) with the same arguments for the per-campaign plan. The reallocation tables only hold +$100K with caps of 50-150%.",
+     "Map plain words to arguments: 'add $X' -> extra_budget = X; 'cut $X' -> extra_budget = -X; 'let campaigns double' -> max_scale = 2.0; 'allow pausing' -> min_scale = 0; 'on the vendor numbers' or 'on post-click' -> optimize_on = 'post_click'. To compare the vendor-led and credited plans, call budget_summary once with each value and compare gain_from_extra_budget. Leave unspecified arguments at their defaults.",
+     "When quoting a what-if, state the assumptions used (elasticity, caps, objective) and that results cover the 487 reliable campaigns ($941K of indexed spend)."
+    ]
+   }
+  ],
+  "example_question_sqls": [
+   {
+    "id": "b0000000000000000000000000000002",
+    "question": [
+     "Where should the next $100K go?"
+    ],
+    "sql": [
+     "SELECT n.campaign, ROUND(n.spend_after - r.spend_after, 0) AS extra_spend_usd_indexed,\n       ROUND(n.credited_after - r.credited_after, 1) AS extra_credited_conversions\nFROM workspace.next_dollar.reallocation_plan_gold n\nJOIN workspace.next_dollar.reallocation_plan_gold r ON r.campaign_id = n.campaign_id AND r.elasticity = n.elasticity AND r.scenario = 'rebalance'\nWHERE n.scenario = 'next_100k' AND n.elasticity = 0.5 AND n.spend_after - r.spend_after > 1\nORDER BY extra_spend_usd_indexed DESC\nLIMIT 15"
+    ]
+   },
+   {
+    "id": "b0000000000000000000000000000003",
+    "question": [
+     "Which campaigns look better in the vendor report than in our books?"
+    ],
+    "sql": [
+     "SELECT campaign, ROUND(spend_usd, 0) AS spend_usd_indexed, ROUND(credit_share, 3) AS credit_share,\n       ROUND(cpa_post_click, 2) AS cpa_vendor_view, ROUND(cpa_credited, 2) AS cpa_credited,\n       cpa_quartile_post_click, cpa_quartile_credited\nFROM workspace.next_dollar.attribution_swing_gold\nWHERE verdict = 'Looks better in vendor report'\nORDER BY quartile_shift DESC, spend_usd DESC"
+    ]
+   },
+   {
+    "id": "b0000000000000000000000000000004",
+    "question": [
+     "What does rebalancing the current budget gain, under each assumption?"
+    ],
+    "sql": [
+     "SELECT elasticity, ROUND(extra_credited, 0) AS extra_credited_conversions,\n       ROUND(extra_credited / credited_before, 3) AS pct_gain, ROUND(dollars_moved, 0) AS dollars_moved_indexed,\n       campaigns_cut, campaigns_raised\nFROM workspace.next_dollar.reallocation_summary_gold\nWHERE scenario = 'rebalance'\nORDER BY elasticity"
+    ]
+   },
+   {
+    "id": "b0000000000000000000000000000005",
+    "question": [
+     "What do we lose if we allocate the next $100K on the vendor report?"
+    ],
+    "sql": [
+     "SELECT a.elasticity,\n       ROUND(a.extra_credited_vs_rebalance, 0) AS credited_from_100k_on_our_numbers,\n       ROUND(b.extra_credited_vs_rebalance, 0) AS credited_from_100k_on_vendor_numbers,\n       ROUND(a.extra_credited_vs_rebalance - b.extra_credited_vs_rebalance, 0) AS credited_conversions_lost,\n       ROUND(a.marginal_cpa_next_100k, 2) AS cpa_on_our_numbers, ROUND(b.marginal_cpa_next_100k, 2) AS cpa_on_vendor_numbers\nFROM workspace.next_dollar.reallocation_summary_gold a\nJOIN workspace.next_dollar.reallocation_summary_gold b ON b.elasticity = a.elasticity AND b.scenario = 'next_100k_vendor_view'\nWHERE a.scenario = 'next_100k'\nORDER BY a.elasticity"
+    ]
+   },
+   {
+    "id": "b0000000000000000000000000000006",
+    "question": [
+     "What would an extra $250K buy if campaigns could double their spend?"
+    ],
+    "sql": [
+     "SELECT budget_after, gain_from_rebalancing, gain_from_extra_budget, cost_per_extra_conversion, avg_cpa_after, campaigns_raised, campaigns_cut\nFROM workspace.next_dollar.budget_summary(250000, 0.5, 2.0, 0.5, 'credited')"
+    ]
+   },
+   {
+    "id": "b0000000000000000000000000000007",
+    "question": [
+     "If we cut $150K, which campaigns lose budget?"
+    ],
+    "sql": [
+     "SELECT campaign, spend_before, spend_after, spend_change, credited_change\nFROM workspace.next_dollar.plan_budget(-150000, 0.5, 1.5, 0.5, 'credited')\nWHERE spend_change < -1\nORDER BY spend_change ASC\nLIMIT 20"
+    ]
+   },
+   {
+    "id": "b0000000000000000000000000000008",
+    "question": [
+     "Which campaigns have the worst credited CPA?"
+    ],
+    "sql": [
+     "SELECT campaign, ROUND(spend_usd, 0) AS spend_usd_indexed, ROUND(credited_conversions, 0) AS credited_conversions,\n       ROUND(cpa_credited, 2) AS cpa_credited\nFROM workspace.next_dollar.campaign_economics_gold\nWHERE reliable\nORDER BY cpa_credited DESC\nLIMIT 10"
+    ]
+   }
+  ],
+  "sql_functions": [
+   {
+    "id": "c0000000000000000000000000000001",
+    "identifier": "workspace.next_dollar.budget_summary"
+   },
+   {
+    "id": "c0000000000000000000000000000002",
+    "identifier": "workspace.next_dollar.plan_budget"
+   }
+  ]
+ },
+ "benchmarks": {
+  "questions": [
+   {
+    "id": "a0000000000000000000000000000008",
+    "question": [
+     "What is our overall credited CPA?"
+    ],
+    "answer": [
+     {
+      "format": "SQL",
+      "content": [
+       "SELECT SUM(spend_usd) / SUM(credited_conversions) AS cpa_credited FROM workspace.next_dollar.campaign_economics_gold"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "a0000000000000000000000000000009",
+    "question": [
+     "What share of post-click conversions did the advertiser credit to Criteo?"
+    ],
+    "answer": [
+     {
+      "format": "SQL",
+      "content": [
+       "SELECT SUM(credited_conversions) / SUM(post_click_conversions) AS credit_share FROM workspace.next_dollar.campaign_economics_gold"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "a000000000000000000000000000000a",
+    "question": [
+     "How much indexed spend sits in campaigns that look better in the vendor report than in our books?"
+    ],
+    "answer": [
+     {
+      "format": "SQL",
+      "content": [
+       "SELECT SUM(spend_usd) AS spend_usd FROM workspace.next_dollar.attribution_swing_gold WHERE verdict = 'Looks better in vendor report'"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "a000000000000000000000000000000b",
+    "question": [
+     "What does the next $100K cost per credited conversion in the central case?"
+    ],
+    "answer": [
+     {
+      "format": "SQL",
+      "content": [
+       "SELECT marginal_cpa_next_100k FROM workspace.next_dollar.reallocation_summary_gold WHERE scenario = 'next_100k' AND elasticity = 0.5"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "a000000000000000000000000000000c",
+    "question": [
+     "How many fewer credited conversions does the next $100K buy if we allocate it on the vendor's post-click numbers?"
+    ],
+    "answer": [
+     {
+      "format": "SQL",
+      "content": [
+       "SELECT conversions_lost_vs_credited_plan FROM workspace.next_dollar.budget_summary(100000, 0.5, 1.5, 0.5, 'post_click')"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "a000000000000000000000000000000d",
+    "question": [
+     "Which 10 campaigns should we cut the most in the rebalance?"
+    ],
+    "answer": [
+     {
+      "format": "SQL",
+      "content": [
+       "SELECT campaign, spend_change FROM workspace.next_dollar.reallocation_plan_gold\nWHERE scenario = 'rebalance' AND elasticity = 0.5 ORDER BY spend_change ASC LIMIT 10"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "a000000000000000000000000000000e",
+    "question": [
+     "What does an extra $250K cost per credited conversion if each campaign may double its spend?"
+    ],
+    "answer": [
+     {
+      "format": "SQL",
+      "content": [
+       "SELECT cost_per_extra_conversion FROM workspace.next_dollar.budget_summary(250000, 0.5, 2.0, 0.5, 'credited')"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "a000000000000000000000000000000f",
+    "question": [
+     "If we cut the budget by $150K and rebalance what is left, how many credited conversions do we end up with?"
+    ],
+    "answer": [
+     {
+      "format": "SQL",
+      "content": [
+       "SELECT credited_after FROM workspace.next_dollar.budget_summary(-150000, 0.5, 1.5, 0.5, 'credited')"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "a0000000000000000000000000000010",
+    "question": [
+     "Which campaign has the largest indexed spend?"
+    ],
+    "answer": [
+     {
+      "format": "SQL",
+      "content": [
+       "SELECT campaign, spend_usd FROM workspace.next_dollar.campaign_economics_gold ORDER BY spend_usd DESC LIMIT 1"
+      ]
+     }
+    ]
+   }
+  ]
+ }
+}

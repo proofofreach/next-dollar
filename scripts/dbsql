@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# Run one SQL statement on the workspace SQL warehouse and print the result as TSV.
+# Usage: scripts/dbsql "select 1"   or   scripts/dbsql -f file.sql (statements split on lines ending with ';')
+set -euo pipefail
+# Warehouse: DBSQL_WAREHOUSE if set, otherwise the first SQL warehouse in the workspace.
+WH="${DBSQL_WAREHOUSE:-$(databricks warehouses list -o json | jq -r '.[0].id')}"
+[[ -n "$WH" && "$WH" != null ]] || { echo "No SQL warehouse found; set DBSQL_WAREHOUSE" >&2; exit 1; }
+run() {
+  local body resp state id
+  body=$(jq -n --arg s "$1" --arg w "$WH" --arg c "${DBSQL_CATALOG:-workspace}" --arg sc "${DBSQL_SCHEMA:-next_dollar}" '{statement:$s, warehouse_id:$w, catalog:$c, schema:$sc, wait_timeout:"50s", on_wait_timeout:"CONTINUE", format:"JSON_ARRAY", disposition:"INLINE"}')
+  resp=$(databricks api post /api/2.0/sql/statements --json "$body")
+  id=$(jq -r .statement_id <<<"$resp"); state=$(jq -r .status.state <<<"$resp")
+  while [[ "$state" == PENDING || "$state" == RUNNING ]]; do
+    sleep 5; resp=$(databricks api get "/api/2.0/sql/statements/$id"); state=$(jq -r .status.state <<<"$resp")
+  done
+  if [[ "$state" != SUCCEEDED ]]; then jq -r '.status.error.message // .' <<<"$resp" >&2; exit 1; fi
+  jq -r '(.manifest.schema.columns // [] | map(.name) | select(length>0) | @tsv), (.result.data_array // [] | .[] | @tsv)' <<<"$resp"
+}
+if [[ "${1:-}" == "-f" ]]; then
+  stmt=""
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    [[ "$line" =~ ^[[:space:]]*-- ]] && continue
+    stmt+="$line"$'\n'
+    if [[ "$line" =~ \;[[:space:]]*$ ]]; then echo ">> ${stmt:0:80}" | head -1 >&2; run "$stmt"; stmt=""; fi
+  done < "$2"
+  if [[ -n "${stmt//[[:space:]]/}" ]]; then run "$stmt"; fi
+else
+  run "$1"
+fi
