@@ -8,7 +8,9 @@ A budget-allocation tool for display advertising, built on Databricks with real 
 
 Spend is indexed: the 30-day total is rescaled to $1M. Details and limits are in [docs/findings.md](docs/findings.md).
 
-1. **The vendor's numbers and the advertiser's numbers disagree where budget moves.** The advertiser credited only 54% of post-click conversions to Criteo, and the share runs from 26% to 77% by campaign. 75 campaigns ($197K) look better in the vendor's post-click view than in the advertiser's credited view. C008 shows a $3.09 CPA on the vendor's numbers and $12.31 on the advertiser's.
+1. **The vendor's numbers and the advertiser's numbers disagree where budget moves.** The advertiser credited only 54% of post-click conversions to Criteo, and the share runs from 26% to 77% between the 10th- and 90th-percentile campaigns. 75 campaigns ($197K) look better in the vendor's post-click view than in the advertiser's credited view. C008 shows a $3.09 CPA on the vendor's numbers and $12.31 on the advertiser's.
+Findings 2 and 5 are illustrative: they depend on the assumed curve and on treating separate advertisers as one portfolio.
+
 2. **Rebalance before you add budget.** Moving about $200K between existing campaigns adds about 35,800 credited conversions (+15%) in the central case.
 3. **The next $100K is expensive.** After rebalancing, it costs $19.06 per credited conversion, against a $4.23 average.
 4. **If you optimize on the vendor's numbers, the new money buys 38% fewer credited conversions** (36% to 40% across the assumptions).
@@ -24,7 +26,7 @@ Spend is indexed: the 30-day total is rescaled to $1M. Details and limits are in
 | Reallocation | `reallocation_plan_gold`, `reallocation_summary_gold` | [notebooks/04_reallocation.py](notebooks/04_reallocation.py) |
 | Dashboard | AI/BI dashboard, one page | [scripts/build_dashboard.py](scripts/build_dashboard.py) |
 | Live optimizer | `plan_budget(...)` per-campaign plan, `budget_summary(...)` one-row answer: any budget, cap, elasticity or objective | [sql/05_functions.sql](sql/05_functions.sql) |
-| Genie space | Plain-English budget questions; calls the optimizer for what-ifs; 9 benchmark questions | [scripts/build_genie.py](scripts/build_genie.py) |
+| Genie agent (formerly Genie space) | Plain-English budget questions; calls the optimizer for what-ifs; 9 benchmark questions | [scripts/build_genie.py](scripts/build_genie.py) |
 
 ## Method
 
@@ -54,6 +56,6 @@ scripts/dbsql "select * from workspace.next_dollar.budget_summary(250000, 0.5, 2
 
 ## Data and license
 
-[Criteo Attribution Modeling for Bidding dataset](https://ailab.criteo.com/criteo-attribution-modeling-bidding-dataset/), released by Criteo AI Lab with Diemert, Meynet, Galland and Lefortier, "Attribution Modeling Increases Efficiency of Bidding in Display Advertising", AdKDD 2017 ([arXiv:1707.06409](https://arxiv.org/abs/1707.06409)). Licensed CC BY-NC-SA 4.0. This repository is non-commercial and shares derived work under the same license. The raw data is not included.
+[Criteo Attribution Modeling for Bidding dataset](https://ailab.criteo.com/criteo-attribution-modeling-bidding-dataset/), released by Criteo AI Lab with Diemert, Meynet, Galland and Lefortier, "Attribution Modeling Increases Efficiency of Bidding in Display Advertising", AdKDD 2017 ([arXiv:1707.06409](https://arxiv.org/abs/1707.06409)). The data is licensed CC BY-NC-SA 4.0, so the tables, charts and findings derived from it stay under CC BY-NC-SA 4.0 with credit to Criteo. The code gets a separate open-source license before public release. The raw data is not included.
 
 This builds on Databricks' [Multi-touch Attribution solution accelerator](https://github.com/databricks-industry-solutions/multi-touch-attribution), which uses synthetic data.

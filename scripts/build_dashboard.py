@@ -82,7 +82,7 @@ VERDICT_COLORS = [
 header = ("# Where should the next dollar go?\n\n"
           "487 display campaigns, 30 days, real Criteo traffic (anonymized; spend indexed so the month totals $1M). "
           "**Credited** conversions are the ones the advertiser credited to Criteo. **Post-click** conversions are every conversion after a click, "
-          "which is closer to what a vendor report shows. Only 54% of post-click conversions were credited, and the share swings from 26% to 77% by campaign. "
+          "which is closer to what a vendor report shows. Only 54% of post-click conversions were credited, and the share swings from 26% to 77% between the 10th- and 90th-percentile campaigns. "
           "Reallocation assumes diminishing returns (conversions grow with spend^0.5) and keeps each campaign within 50% to 150% of today's spend.")
 
 layout = [

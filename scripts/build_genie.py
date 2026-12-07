@@ -116,7 +116,7 @@ TABLES = {
     f"{S}.campaign_economics_gold": [
         {"column_name": "campaign", "description": ["Readable campaign label. C001 is the largest spender."], "synonyms": ["campaign name", "campaign label"]},
         {"column_name": "campaign_id", "description": ["Anonymized Criteo campaign id. Prefer the campaign label in answers."]},
-        {"column_name": "cpa_credited", "synonyms": ["CPA", "cost per acquisition", "cost per conversion", "real CPA"]},
+        {"column_name": "cpa_credited", "synonyms": ["CPA", "cost per acquisition", "cost per conversion"]},
         {"column_name": "cpa_post_click", "synonyms": ["vendor CPA", "post-click CPA", "platform-reported CPA"]},
         {"column_name": "credit_share", "synonyms": ["credit rate", "attribution rate"]},
         {"column_name": "credited_conversions", "synonyms": ["conversions", "credited conversions", "attributed conversions"]},
