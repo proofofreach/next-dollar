@@ -1,7 +1,7 @@
 # Databricks notebook source
 # MAGIC %md
-# MAGIC Runs the project's SQL files for one stage, replacing `{{catalog}}` and `{{schema}}`.
-# MAGIC Stages: `demo` (synthetic sample), `criteo` (case study; needs the raw file in the `raw` volume), `core` (model, metric view, optimizer, scenarios, curve fit), `test`.
+# MAGIC Runs the project's SQL files for one stage, replacing `{{name}}` with the value of every widget (catalog, schema, primary_outcome, maturity_days and the labels).
+# MAGIC Stages: `demo` (synthetic sample), `criteo` (case study; needs the raw file in the `raw` volume), `core` (model, metric view, planning functions, brief, scenarios, curve fit), `test`.
 
 # COMMAND ----------
 
@@ -11,20 +11,31 @@ dbutils.widgets.text("catalog", "workspace")
 dbutils.widgets.text("schema", "next_dollar_demo")
 dbutils.widgets.text("stage", "core")
 dbutils.widgets.text("dataset", "demo")
-catalog, schema, stage, dataset = (dbutils.widgets.get(k) for k in ("catalog", "schema", "stage", "dataset"))
+dbutils.widgets.text("primary_outcome", "value")
+dbutils.widgets.text("maturity_days", "45")
+dbutils.widgets.text("platform_label", "leads")
+dbutils.widgets.text("booked_label", "sales-accepted opportunities")
+dbutils.widgets.text("value_label", "pipeline dollars")
+PARAMS = {k: dbutils.widgets.get(k) for k in ("catalog", "schema", "stage", "dataset", "primary_outcome", "maturity_days",
+                                            "platform_label", "booked_label", "value_label")}
+stage, dataset = PARAMS["stage"], PARAMS["dataset"]
 
 STAGES = {
     "demo": ["sample/generate_synthetic.sql"],
     "criteo": ["criteo/01_bronze.sql", "criteo/02_silver.sql", "criteo/03_to_contract.sql"],
     "custom": [],  # bring your own input_* tables or views; see docs/input-contract.md
-    "core": ["core/20_gold.sql", "core/30_reconciliation.sql", "core/40_functions.sql", "core/50_scenarios.sql", "core/60_response_fit.sql"],
-    "test": ["tests/test_synthetic.sql"] if dataset == "demo" else [],
+    "core": ["core/20_gold.sql", "core/30_reconciliation.sql", "core/40_functions.sql", "core/45_brief.sql", "core/50_scenarios.sql", "core/60_response_fit.sql"],
+    "test": {"demo":   ["sample/truth_scoring.sql", "tests/test_core.sql", "tests/test_synthetic.sql", "tests/test_claims_demo.sql"],
+             "criteo": ["tests/test_core.sql", "tests/test_claims_criteo.sql"],
+             "custom": ["tests/test_core.sql"]}[dataset],
 }
 
 
 def statements(path):
     """Split on lines that end with ';' (no statement in this project has an inner line ending in ';')."""
-    text = open(path).read().replace("{{catalog}}", catalog).replace("{{schema}}", schema)
+    text = open(path).read()
+    for k, v in PARAMS.items():
+        text = text.replace("{{" + k + "}}", v)
     buf = []
     for line in text.splitlines():
         if line.strip().startswith("--"):

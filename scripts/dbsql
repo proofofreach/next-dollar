@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 # Run one SQL statement on the workspace SQL warehouse and print the result as TSV.
 # Usage: scripts/dbsql "select 1"   or   scripts/dbsql -f file.sql (statements split on lines ending with ';')
-# {{catalog}} and {{schema}} in files are replaced by DBSQL_CATALOG / DBSQL_SCHEMA (default workspace / next_dollar).
+# In files, {{catalog}}, {{schema}}, {{primary_outcome}}, {{maturity_days}}, {{platform_label}}, {{booked_label}} and
+# {{value_label}} are replaced by DBSQL_CATALOG, DBSQL_SCHEMA, DBSQL_PRIMARY_OUTCOME, DBSQL_MATURITY_DAYS,
+# DBSQL_PLATFORM_LABEL, DBSQL_BOOKED_LABEL, DBSQL_VALUE_LABEL
+# (defaults: workspace, next_dollar, booked, 0, post-click conversions, credited conversions, booked value).
 set -euo pipefail
 # Warehouse: DBSQL_WAREHOUSE if set, otherwise the first SQL warehouse in the workspace.
 WH="${DBSQL_WAREHOUSE:-$(databricks warehouses list -o json | jq -r '.[0].id')}"
@@ -23,7 +26,11 @@ if [[ "${1:-}" == "-f" ]]; then
     [[ "$line" =~ ^[[:space:]]*-- ]] && continue
     stmt+="$line"$'\n'
     if [[ "$line" =~ \;[[:space:]]*$ ]]; then echo ">> $(grep -m1 -v '^[[:space:]]*$' <<<"$stmt" | cut -c1-90)" >&2; run "$stmt"; stmt=""; fi
-  done < <(sed -e "s/{{catalog}}/${DBSQL_CATALOG:-workspace}/g" -e "s/{{schema}}/${DBSQL_SCHEMA:-next_dollar}/g" "$2")
+  done < <(sed -e "s/{{catalog}}/${DBSQL_CATALOG:-workspace}/g" -e "s/{{schema}}/${DBSQL_SCHEMA:-next_dollar}/g" \
+              -e "s/{{primary_outcome}}/${DBSQL_PRIMARY_OUTCOME:-booked}/g" -e "s/{{maturity_days}}/${DBSQL_MATURITY_DAYS:-0}/g" \
+              -e "s/{{platform_label}}/${DBSQL_PLATFORM_LABEL:-post-click conversions}/g" \
+              -e "s/{{booked_label}}/${DBSQL_BOOKED_LABEL:-credited conversions}/g" \
+              -e "s/{{value_label}}/${DBSQL_VALUE_LABEL:-booked value}/g" "$2")
   if [[ -n "${stmt//[[:space:]]/}" ]]; then run "$stmt"; fi
 else
   run "$1"

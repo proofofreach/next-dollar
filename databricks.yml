@@ -1,6 +1,6 @@
 # Next dollar: reconcile platform-reported vs booked conversions, then ask Genie where the next dollar should go.
 #
-#   databricks bundle deploy -t demo          # synthetic sample with planted answers (default)
+#   databricks bundle deploy -t demo          # synthetic B2B sample with planted answers (default)
 #   databricks bundle run next_dollar_build -t demo
 #
 # The Genie agent definition names tables by catalog.schema, so regenerate it if you change those variables:
@@ -19,6 +19,21 @@ variables:
   dataset:
     description: "Input source: demo (synthetic), criteo (case study) or custom (your own input_* tables)."
     default: demo
+  primary_outcome:
+    description: "What plans optimize and score on by default: value (booked value) or booked (booked conversions). Use booked if value is NULL in your booked table."
+    default: value
+  maturity_days:
+    description: Newest days left out of economics and plans, because booked outcomes are not complete yet.
+    default: 45
+  platform_label:
+    description: Word for the platform count in brief text.
+    default: leads
+  booked_label:
+    description: Word for the booked count in brief text.
+    default: sales-accepted opportunities
+  value_label:
+    description: Word for booked value in brief text.
+    default: pipeline dollars
   warehouse_id:
     description: SQL warehouse for the dashboard and the Genie agent.
     lookup:
@@ -32,6 +47,11 @@ resources:
         - { name: catalog, default: "${var.catalog}" }
         - { name: schema, default: "${var.schema}" }
         - { name: dataset, default: "${var.dataset}" }
+        - { name: primary_outcome, default: "${var.primary_outcome}" }
+        - { name: maturity_days, default: "${var.maturity_days}" }
+        - { name: platform_label, default: "${var.platform_label}" }
+        - { name: booked_label, default: "${var.booked_label}" }
+        - { name: value_label, default: "${var.value_label}" }
       tasks:
         - task_key: load_inputs
           notebook_task:
@@ -51,7 +71,7 @@ resources:
   dashboards:
     next_dollar_dashboard:
       display_name: Where should the next dollar go? (${bundle.target})
-      file_path: ./resources/next_dollar.lvdash.json
+      file_path: ./resources/dashboards/${bundle.target}.lvdash.json
       warehouse_id: ${var.warehouse_id}
       dataset_catalog: ${var.catalog}
       dataset_schema: ${var.schema}
@@ -59,7 +79,7 @@ resources:
   genie_spaces:
     next_dollar_genie:
       title: "Next dollar: budget questions (${bundle.target})"
-      description: Reconcile platform-reported vs booked conversions and ask where the next dollar should go. Budget what-ifs run the plan_budget and budget_summary functions live.
+      description: Reconcile platform counts with your books and ask where the next dollar should go. Budget what-ifs and decision briefs run governed functions live.
       warehouse_id: ${var.warehouse_id}
       file_path: ./resources/genie/${bundle.target}.geniespace.json
 
@@ -71,7 +91,7 @@ targets:
         next_dollar_demo:
           catalog_name: ${var.catalog}
           name: ${var.schema}
-          comment: "Next dollar accelerator: synthetic sample with planted answers"
+          comment: "Next dollar accelerator: synthetic B2B sample with planted answers"
 
   criteo:
     # Case study on the Criteo Attribution Modeling for Bidding dataset (CC BY-NC-SA 4.0).
@@ -80,3 +100,8 @@ targets:
     variables:
       schema: next_dollar
       dataset: criteo
+      primary_outcome: booked
+      maturity_days: 0
+      platform_label: post-click conversions
+      booked_label: credited conversions
+      value_label: booked value

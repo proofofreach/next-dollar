@@ -17,7 +17,7 @@ if ! databricks bundle deploy -t "$TARGET" "$@" 2>deploy.err; then
 fi
 rm -f deploy.err
 
-echo "=== build ($TARGET): load inputs, model, optimizer, tests ==="
+echo "=== build ($TARGET): load inputs, model, planner, truth scoring, tests ==="
 databricks bundle run next_dollar_build -t "$TARGET" "$@"
 
 echo "=== deploy again: Genie agent ==="
