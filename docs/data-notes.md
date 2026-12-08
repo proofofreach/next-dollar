@@ -1,5 +1,7 @@
 # Data notes (profiled locally with DuckDB, 2026-12-07)
 
+The campaign-level figures in the last section come from the workspace tables (`workspace.next_dollar`), checked 2026-12-08.
+
 Source: `criteo/criteo-attribution-dataset` on Hugging Face, commit `904188a`.
 SHA256 `94ac7a465564349bc7ba008602211d5990a3c53cc133abc0aadef61ea2391a98` (matches the published hash).
 
@@ -30,8 +32,8 @@ An equal-credit split across clicks inside a path changes almost nothing at camp
 - **Post-click view:** every conversion that followed a click (what the vendor's own reporting tends to show).
 - **Credited view:** only conversions the advertiser credited to Criteo (what the advertiser pays for and trusts).
 
-Among the 490 campaigns with at least 30 credited conversions (94% of spend):
+Among the 487 campaigns with at least 30 credited conversions (94% of spend):
 
-- Credited share of post-click conversions: p10 26%, median 49%, p90 77%.
-- 159 of 490 campaigns change CPA quartile between the two views; 11 move two or more quartiles.
-- CPA correlation between views: 0.91. Close overall, different at the margin where budget moves.
+- Credited share of post-click conversions: p10 30%, median 52%, p90 79%.
+- 158 of 487 campaigns change CPA quartile between the two views; 12 move two or more quartiles.
+- CPA correlation between views: 0.90. The two views rank most campaigns alike.
