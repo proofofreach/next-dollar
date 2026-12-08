@@ -1,0 +1,200 @@
+-- Decision brief: the plan as text rows a marketing leader can forward.
+-- Plans at b = 0.5 and reports the range at b = 0.3 and 0.7. Elasticity is not an argument.
+-- The score unit is the resolved optimize_on (booked or value). Labels come from run_settings.
+-- Days-to-detect is rough: 15.68 = 2 x (1.96 + 0.84)^2 (5% two-sided, 80% power), independent days assumed.
+
+create or replace function {{catalog}}.{{schema}}.budget_brief(
+  extra_budget DOUBLE DEFAULT 0     COMMENT 'Dollars to add (positive) or remove (negative). 0 = rebalance the current budget.',
+  max_scale    DOUBLE DEFAULT 1.5   COMMENT 'Largest allowed spend as a multiple of current spend. NULL = 1.5.',
+  min_scale    DOUBLE DEFAULT 0.5   COMMENT 'Smallest allowed spend as a multiple of current spend. NULL = 0.5.',
+  optimize_on  STRING DEFAULT NULL  COMMENT 'booked or value; NULL or primary = run_settings.primary_outcome. platform raises an error.',
+  extra_pct    DOUBLE DEFAULT NULL  COMMENT 'Budget change as a share of current spend, e.g. 0.10 = add 10%. When set, it replaces extra_budget.',
+  top_n        INT    DEFAULT 5     COMMENT 'Number of raises, cuts and test campaigns to list, 1 to 10.'
+)
+returns table (seq INT, section STRING, label STRING, text STRING, value DOUBLE, low DOUBLE, high DOUBLE)
+comment 'Decision brief for a budget change: the decision, the expected gain with its range over b = 0.3 to 0.7, the largest moves, the campaigns pinned by caps, the caveats and a holdout test with rough days to detect. Read the text rows in seq order.'
+return
+with st as (select * from {{catalog}}.{{schema}}.run_settings),
+k0 as (
+  select st.*,
+    case when lower(coalesce(optimize_on, 'primary')) = 'primary' then st.primary_outcome
+         when lower(optimize_on) in ('booked', 'credited') then 'booked'
+         when lower(optimize_on) in ('value', 'pipeline') then 'value'
+         else raise_error('budget_brief plans on booked or value; optimize_on must be booked or value') end as unit,
+    case when coalesce(top_n, 5) between 1 and 10 then coalesce(top_n, 5) else raise_error('top_n must be between 1 and 10') end as n_top,
+    coalesce(min_scale, 0.5) as lo, coalesce(max_scale, 1.5) as hi,
+    (select count(*) from {{catalog}}.{{schema}}.campaign_economics) as n_all
+  from st
+),
+k as (
+  select k0.*,
+    case unit when 'value' then value_label else booked_label end as u,
+    concat(upper(substr(case unit when 'value' then value_label else booked_label end, 1, 1)),
+           substr(case unit when 'value' then value_label else booked_label end, 2)) as u_cap
+  from k0
+),
+p5 as (select * from {{catalog}}.{{schema}}.plan_budget(extra_budget, 0.5, max_scale, min_scale, optimize_on, extra_pct)),
+p3 as (select * from {{catalog}}.{{schema}}.plan_budget(extra_budget, 0.3, max_scale, min_scale, optimize_on, extra_pct)),
+p7 as (select * from {{catalog}}.{{schema}}.plan_budget(extra_budget, 0.7, max_scale, min_scale, optimize_on, extra_pct)),
+r5 as (select * from {{catalog}}.{{schema}}.plan_budget(0, 0.5, max_scale, min_scale, optimize_on, NULL)),
+-- Each plan is read once. Everything below works on one aggregated row, so no plan is computed twice.
+pl as (
+  select p5.campaign_id, p5.channel, p5.spend_before, p5.spend_after, p5.spend_change, p5.cap_status,
+         case k.unit when 'value' then p5.value_before else p5.booked_before end as y0,
+         case k.unit when 'value' then p5.value_after else p5.booked_after end as y5,
+         case k.unit when 'value' then p3.value_after else p3.booked_after end as y3,
+         case k.unit when 'value' then p7.value_after else p7.booked_after end as y7,
+         case k.unit when 'value' then r5.value_after else r5.booked_after end as yr,
+         case when p5.spend_change > 1 then 1 when p5.spend_change < -1 then -1 else 0 end as d5,
+         case when p3.spend_change > 1 then 1 when p3.spend_change < -1 then -1 else 0 end as d3,
+         case when p7.spend_change > 1 then 1 when p7.spend_change < -1 then -1 else 0 end as d7
+  from p5 join p3 using (campaign_id) join p7 using (campaign_id) join r5 using (campaign_id) cross join k
+),
+a as (
+  select sum(spend_before) as sb, sum(spend_after) as sa, sum(y0) as y_today, sum(y5) as y5s, sum(y3) as y3s, sum(y7) as y7s, sum(yr) as yrs,
+         count(*) as n_plan, count_if(cap_status = 'at_max') as n_max, count_if(cap_status = 'at_min') as n_min,
+         sum(spend_before) filter (where cap_status <> 'inside') / sum(spend_before) as pinned_share,
+         count_if(greatest(d3, d5, d7) <> least(d3, d5, d7)) as n_flip,
+         collect_list(named_struct('campaign_id', campaign_id, 'channel', channel, 'spend_before', spend_before, 'spend_after', spend_after,
+                                   'spend_change', spend_change, 'cap_status', cap_status, 'y0', y0)) as camps
+  from pl
+),
+a2 as (
+  select a.*,
+    slice(array_sort(filter(camps, x -> x.spend_change > 1),
+                     (l, r) -> case when l.spend_change > r.spend_change then -1 when l.spend_change < r.spend_change then 1
+                                    when l.campaign_id < r.campaign_id then -1 when l.campaign_id > r.campaign_id then 1 else 0 end), 1, k.n_top) as raises,
+    slice(array_sort(filter(camps, x -> x.spend_change < -1),
+                     (l, r) -> case when l.spend_change < r.spend_change then -1 when l.spend_change > r.spend_change then 1
+                                    when l.campaign_id < r.campaign_id then -1 when l.campaign_id > r.campaign_id then 1 else 0 end), 1, k.n_top) as cuts,
+    array_sort(array_distinct(transform(camps, x -> x.channel))) as channels
+  from a cross join k
+),
+a3 as (select a2.*, transform(raises, x -> x.campaign_id) as grp_ids from a2),
+-- Daily standard deviation of the test group's score, over the mature days. The aggregated row is carried along.
+dd as (
+  select d.date, sum(case k.unit when 'value' then d.booked_value else d.booked_conversions end) as y, any_value(struct(a3.*)) as a
+  from a3 cross join k
+  left join {{catalog}}.{{schema}}.campaign_daily d on d.mature and d.date <= k.mature_through and array_contains(a3.grp_ids, d.campaign_id)
+  group by d.date
+),
+fin as (select any_value(a) as a, stddev_samp(y) as s from dd),
+m as (
+  select k.*, fin.a.*, fin.s,
+         fin.a.sa - fin.a.sb as x, (fin.a.sa - fin.a.sb) / fin.a.sb as x_pct,
+         round(fin.a.y5s - fin.a.y_today, 0) as g5, round(fin.a.y3s - fin.a.y_today, 0) as g3, round(fin.a.y7s - fin.a.y_today, 0) as g7,
+         round(fin.a.y5s - fin.a.yrs, 0) as ge, round(fin.a.yrs - fin.a.y_today, 0) as gr,
+         size(fin.a.raises) as n_grp,
+         concat_ws(', ', array_sort(fin.a.grp_ids)) as names,
+         aggregate(fin.a.raises, cast(0 as double), (acc, x) -> acc + x.spend_change) / k.period_days as extra_per_day,
+         aggregate(fin.a.raises, cast(0 as double), (acc, x) -> acc + x.y0 * (pow(x.spend_after / x.spend_before, 0.3) - 1)) / k.period_days as lift,
+         aggregate(fin.a.raises, cast(0 as double), (acc, x) -> acc + x.y0) / k.period_days as base_per_day
+  from fin cross join k
+),
+f as (
+  select m.*,
+    cast(greatest(14, ceil(15.68 * s * s / (lift * lift))) as int) as n_days,
+    case when unit = 'value' then concat(case when g3 < 0 then '-' else '' end, '$', format_number(abs(g3), 0)) else format_number(g3, 0) end as g3_txt,
+    case when unit = 'value' then concat(case when g7 < 0 then '-' else '' end, '$', format_number(abs(g7), 0)) else format_number(g7, 0) end as g7_txt,
+    case when unit = 'value' then concat('$', format_number(abs(ge), 0)) else format_number(abs(ge), 0) end as ge_txt,
+    case when unit = 'value' then concat('$', format_number(abs(gr), 0)) else format_number(abs(gr), 0) end as gr_txt,
+    case when unit = 'value' then concat('$', format_number(lift, 0)) else format_number(lift, 0) end as lift_txt,
+    case when unit = 'value' then concat('$', format_number(s, 0)) else format_number(s, 0) end as s_txt
+  from m
+),
+rows as (
+  select concat(
+    -- Decision
+    array(named_struct('o1', 1, 'o2', 0, 'section', 'Decision', 'label', 'budget',
+      'text', concat(case when x > 1 then concat('Add $', format_number(x, 0), ' (+', format_number(100 * x_pct, 1), '%) to the ', period_days, '-day budget of $', format_number(sb, 0), '.')
+                          when x < -1 then concat('Cut $', format_number(-x, 0), ' (-', format_number(-100 * x_pct, 1), '%) from the ', period_days, '-day budget of $', format_number(sb, 0), '.')
+                          else concat('Keep the ', period_days, '-day budget of $', format_number(sb, 0), ' and rebalance it.') end,
+                     ' Plan on ', u, '. Each campaign stays within ', format_number(100 * lo, 0), '% to ', format_number(100 * hi, 0), '% of current spend.'),
+      'value', cast(round(x, 0) as double), 'low', cast(null as double), 'high', cast(null as double))),
+    -- Expected gain
+    array(named_struct('o1', 2, 'o2', 0, 'section', 'Expected gain', 'label', 'gain_total',
+      'text', concat(u_cap, case when g5 < 0 then ' fall by ' else ' rise by ' end,
+                     case when unit = 'value' then concat('$', format_number(abs(g5), 0)) else format_number(abs(g5), 0) end,
+                     ' (', case when g5 < 0 then '-' else '+' end, format_number(abs(100 * g5 / y_today), 1), '%) at b = 0.5. Range: ',
+                     g3_txt, ' (b = 0.3) to ', g7_txt, ' (b = 0.7).'),
+      'value', cast(g5 as double), 'low', cast(g3 as double), 'high', cast(g7 as double))),
+    filter(array(named_struct('o1', 2, 'o2', 1, 'section', 'Expected gain', 'label', 'gain_from_extra_budget',
+      'text', concat('The budget change alone ', case when ge < 0 then 'removes ' else 'adds ' end, ge_txt,
+                     '. Rebalancing the current budget ', case when gr < 0 then 'removes ' else 'adds ' end, gr_txt, '.'),
+      'value', cast(ge as double), 'low', cast(gr as double), 'high', cast(null as double))), r -> abs(x) > 1),
+    -- Largest moves: channels (largest absolute change first), raises, cuts
+    transform(
+      array_sort(transform(channels, ch -> named_struct('channel', ch,
+                   'chg', aggregate(filter(camps, x -> x.channel = ch), cast(0 as double), (acc, x) -> acc + x.spend_change),
+                   'sb', aggregate(filter(camps, x -> x.channel = ch), cast(0 as double), (acc, x) -> acc + x.spend_before))),
+                 (l, r) -> case when abs(l.chg) > abs(r.chg) then -1 when abs(l.chg) < abs(r.chg) then 1 else 0 end),
+      (c, i) -> named_struct('o1', 3, 'o2', i, 'section', 'Largest moves', 'label', 'channel',
+        'text', concat(c.channel, ': ', case when c.chg < 0 then '-' else '+' end, '$', format_number(abs(c.chg), 0),
+                       ' (', case when c.chg < 0 then '-' else '+' end, format_number(abs(100 * c.chg / c.sb), 1), '% of its spend).'),
+        'value', cast(c.chg as double), 'low', cast(null as double), 'high', cast(null as double))),
+    transform(raises, (c, i) -> named_struct('o1', 3, 'o2', 100 + i, 'section', 'Largest moves', 'label', 'raise',
+      'text', concat('Raise ', c.campaign_id, ' (', c.channel, ') by $', format_number(c.spend_change, 0), ' to $', format_number(c.spend_after, 0),
+                     ' (+', format_number(100 * c.spend_change / c.spend_before, 1), '%).', case when c.cap_status = 'at_max' then ' At the cap.' else '' end),
+      'value', cast(c.spend_change as double), 'low', cast(null as double), 'high', cast(null as double))),
+    transform(cuts, (c, i) -> named_struct('o1', 3, 'o2', 200 + i, 'section', 'Largest moves', 'label', 'cut',
+      'text', concat('Cut ', c.campaign_id, ' (', c.channel, ') by $', format_number(-c.spend_change, 0), ' to $', format_number(c.spend_after, 0),
+                     ' (-', format_number(-100 * c.spend_change / c.spend_before, 1), '%).', case when c.cap_status = 'at_min' then ' At the floor.' else '' end),
+      'value', cast(c.spend_change as double), 'low', cast(null as double), 'high', cast(null as double))),
+    -- Pinned by caps
+    array(
+      named_struct('o1', 4, 'o2', 0, 'section', 'Pinned by caps', 'label', 'at_max', 'text', concat(n_max, ' campaigns sit at the upper cap.'),
+                   'value', cast(n_max as double), 'low', cast(null as double), 'high', cast(null as double)),
+      named_struct('o1', 4, 'o2', 1, 'section', 'Pinned by caps', 'label', 'at_min', 'text', concat(n_min, ' campaigns sit at the lower cap.'),
+                   'value', cast(n_min as double), 'low', cast(null as double), 'high', cast(null as double)),
+      named_struct('o1', 4, 'o2', 2, 'section', 'Pinned by caps', 'label', 'pinned_spend_share',
+                   'text', concat('Pinned campaigns hold ', format_number(100 * coalesce(pinned_share, 0), 1), '% of spend. For them the caps set the amount, not the data.'),
+                   'value', cast(coalesce(pinned_share, 0) as double), 'low', cast(null as double), 'high', cast(null as double))),
+    -- Caveats
+    array(
+      named_struct('o1', 5, 'o2', 0, 'section', 'Caveats', 'label', 'attribution',
+                   'text', 'Booked numbers are your own attribution. They are not proven incrementality.',
+                   'value', cast(null as double), 'low', cast(null as double), 'high', cast(null as double)),
+      named_struct('o1', 5, 'o2', 1, 'section', 'Caveats', 'label', 'curve',
+                   'text', concat('The curve is assumed, not measured. One b applies to every campaign, so the plan ranks campaigns by average ', u,
+                                  ' per dollar of spend. ', n_flip, ' of ', n_plan, ' campaigns change direction between b = 0.3 and 0.7.'),
+                   'value', cast(n_flip as double), 'low', cast(null as double), 'high', cast(null as double)),
+      named_struct('o1', 5, 'o2', 2, 'section', 'Caveats', 'label', 'saturation',
+                   'text', 'If your best campaigns are close to saturation, this plan gives them too much. On synthetic data that case lost money. See docs/truth-scoring.md.',
+                   'value', cast(null as double), 'low', cast(null as double), 'high', cast(null as double)),
+      named_struct('o1', 5, 'o2', 3, 'section', 'Caveats', 'label', 'coverage',
+                   'text', concat('The plan covers ', n_plan, ' of ', n_all, ' campaigns (30 or more ', booked_label, '). Numbers are for ', period_days,
+                                  ' days ending ', cast(mature_through as string), '.',
+                                  case when maturity_days > 0 then concat(' The newest ', maturity_days, ' days are left out because their booked outcomes are not complete.') else '' end),
+                   'value', cast(n_plan as double), 'low', cast(null as double), 'high', cast(n_all as double))),
+    -- Test before moving
+    filter(array(
+      named_struct('o1', 6, 'o2', 0, 'section', 'Test before moving', 'label', 'test_group',
+                   'text', concat('Test group: ', names, '. Raise them to the planned spend (+$', format_number(extra_per_day, 0),
+                                  ' a day in total). Hold every other campaign at current spend.'),
+                   'value', cast(extra_per_day as double), 'low', cast(null as double), 'high', cast(null as double)),
+      named_struct('o1', 6, 'o2', 1, 'section', 'Test before moving', 'label', 'expected_lift',
+                   'text', concat('Expected lift at b = 0.3: ', lift_txt, ' ', u, ' a day (+', format_number(100 * lift / base_per_day, 1),
+                                  '%). The group\'s daily standard deviation is ', s_txt, '.'),
+                   'value', cast(lift as double), 'low', cast(null as double), 'high', cast(s as double)),
+      named_struct('o1', 6, 'o2', 2, 'section', 'Test before moving', 'label', 'test_days',
+                   'text', concat('About ', n_days, ' days of test to detect that lift (5% two-sided, 80% power).',
+                                  case when n_days > 90 then ' That is too slow. Test a larger move or more campaigns.' else '' end),
+                   'value', cast(n_days as double), 'low', cast(null as double), 'high', cast(null as double)),
+      named_struct('o1', 6, 'o2', 3, 'section', 'Test before moving', 'label', 'read_after_days',
+                   'text', case when maturity_days > 0
+                                then concat('Booked outcomes need ', maturity_days, ' more days to mature. Read the result after about ', n_days + maturity_days, ' days.')
+                                else concat('Read the result after about ', n_days + maturity_days, ' days.') end,
+                   'value', cast(n_days + maturity_days as double), 'low', cast(maturity_days as double), 'high', cast(null as double)),
+      named_struct('o1', 6, 'o2', 4, 'section', 'Test before moving', 'label', 'rule',
+                   'text', 'This is a rough estimate. It assumes independent days and no other changes. Keep the move if the lift is above zero at the read date, then scale the rest of the plan in steps.',
+                   'value', cast(null as double), 'low', cast(null as double), 'high', cast(null as double))), r -> n_grp > 0),
+    filter(array(
+      named_struct('o1', 6, 'o2', 0, 'section', 'Test before moving', 'label', 'none',
+                   'text', 'The plan raises no campaign. There is nothing to test.',
+                   'value', cast(null as double), 'low', cast(null as double), 'high', cast(null as double))), r -> n_grp = 0)
+  ) as r
+  from f
+),
+flat as (select inline(r) from rows)
+select cast(row_number() over (order by o1, o2) as int) as seq, section, label, text, value, low, high
+from flat;
