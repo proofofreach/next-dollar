@@ -3,7 +3,7 @@
 -- signal per day; the booked view is assumed to scale with them within a campaign.
 -- Caution: a naive fit is only valid when daily spend moves for reasons unrelated to demand (budget tests, pacing
 -- caps). On real data spend rises on high-demand days, so b comes out too high. Treat fitted b as a check on the
--- assumed range, not as truth. The optimizer still takes b as an argument.
+-- assumed range, not as truth. The planner still takes b as an argument.
 
 create or replace table {{catalog}}.{{schema}}.response_curves
 comment 'Per-campaign response exponent b fitted from daily data, with an approximate 95% interval. status = fitted when the fit is usable, otherwise why not. Use as a check on the assumed b, not as truth: spend that follows demand biases b upward.'
