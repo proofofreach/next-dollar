@@ -1,0 +1,82 @@
+# Next dollar: reconcile platform-reported vs booked conversions, then ask Genie where the next dollar should go.
+#
+#   databricks bundle deploy -t demo          # synthetic sample with planted answers (default)
+#   databricks bundle run next_dollar_build -t demo
+#
+# The Genie agent definition names tables by catalog.schema, so regenerate it if you change those variables:
+#   python scripts/build_genie.py --catalog <catalog> --schema <schema> --dataset demo > resources/genie/demo.geniespace.json
+
+bundle:
+  name: next-dollar
+
+variables:
+  catalog:
+    description: Unity Catalog catalog for all tables and functions.
+    default: workspace
+  schema:
+    description: Schema for all tables and functions.
+    default: next_dollar_demo
+  dataset:
+    description: "Input source: demo (synthetic), criteo (case study) or custom (your own input_* tables)."
+    default: demo
+  warehouse_id:
+    description: SQL warehouse for the dashboard and the Genie agent.
+    lookup:
+      warehouse: Serverless Starter Warehouse
+
+resources:
+  jobs:
+    next_dollar_build:
+      name: next-dollar build (${bundle.target})
+      parameters:
+        - { name: catalog, default: "${var.catalog}" }
+        - { name: schema, default: "${var.schema}" }
+        - { name: dataset, default: "${var.dataset}" }
+      tasks:
+        - task_key: load_inputs
+          notebook_task:
+            notebook_path: ./src/run_sql.py
+            base_parameters: { stage: "${var.dataset}" }
+        - task_key: build_core
+          depends_on: [{ task_key: load_inputs }]
+          notebook_task:
+            notebook_path: ./src/run_sql.py
+            base_parameters: { stage: core }
+        - task_key: run_tests
+          depends_on: [{ task_key: build_core }]
+          notebook_task:
+            notebook_path: ./src/run_sql.py
+            base_parameters: { stage: test }
+
+  dashboards:
+    next_dollar_dashboard:
+      display_name: Where should the next dollar go? (${bundle.target})
+      file_path: ./resources/next_dollar.lvdash.json
+      warehouse_id: ${var.warehouse_id}
+      dataset_catalog: ${var.catalog}
+      dataset_schema: ${var.schema}
+
+  genie_spaces:
+    next_dollar_genie:
+      title: "Next dollar: budget questions (${bundle.target})"
+      description: Reconcile platform-reported vs booked conversions and ask where the next dollar should go. Budget what-ifs run the plan_budget and budget_summary functions live.
+      warehouse_id: ${var.warehouse_id}
+      file_path: ./resources/genie/${bundle.target}.geniespace.json
+
+targets:
+  demo:
+    default: true
+    resources:
+      schemas:
+        next_dollar_demo:
+          catalog_name: ${var.catalog}
+          name: ${var.schema}
+          comment: "Next dollar accelerator: synthetic sample with planted answers"
+
+  criteo:
+    # Case study on the Criteo Attribution Modeling for Bidding dataset (CC BY-NC-SA 4.0).
+    # Before the first run: create the schema and a volume named raw in it, and upload
+    # criteo_attribution_dataset.tsv.gz from huggingface.co/datasets/criteo/criteo-attribution-dataset.
+    variables:
+      schema: next_dollar
+      dataset: criteo

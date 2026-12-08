@@ -1,40 +1,36 @@
-# Findings (workspace run, 2026-12-07)
+# Findings: Criteo case study
 
-Every figure below can be reproduced with the live functions in `sql/05_functions.sql`, for example `budget_summary(100000, 0.5, 1.5, 0.5, 'post_click')`.
+Source: the `criteo` bundle target (schema `workspace.next_dollar`). Every figure comes from `campaign_economics`, `attribution_swing`, `scenario_summary` or `response_curves`, and can be re-run with the functions, e.g. `budget_summary(0, 0.5, 1.5, 0.5, 'platform', 0.1)`.
 
-Spend is indexed: the 30-day total is rescaled to $1M. The analysis covers the 487 campaigns with at least 30 credited conversions, which carry 94% of spend. The central case is elasticity b = 0.5; b = 0.3 and 0.7 bracket it.
+Spend is indexed: the 30-day total across all 675 campaigns is $1M. Platform = every conversion after a click. Booked = conversions the advertiser credited to Criteo, which is the advertiser's attribution, not proven incrementality. Plans cover the 487 campaigns with at least 30 booked conversions ($941K of spend, average booked CPA $4.04). The central case is b = 0.5; b = 0.3 and 0.7 bracket it.
 
-## 1. The vendor report and the advertiser's books disagree at the margin
+## 1. The platform count and the books disagree at the margin
 
-- The advertiser credited 54% of post-click conversions to Criteo (236,331 of 435,810).
-- 75 campaigns ($197K of spend) rank better on the vendor's post-click CPA than on credited CPA. 83 campaigns ($161K) rank worse.
-- Ten campaigns look at least two CPA quartiles better in the vendor report than they are.
+- The advertiser credited 54% of post-click conversions (236,331 of 435,810).
+- The share ran from 26% to 77% between the 10th- and 90th-percentile campaigns.
+- 75 campaigns ($197K of spend) rank better on platform CPA than on booked CPA. 83 ($161K) rank worse.
 
-## 2. Rebalance before you add budget
+## 2. Optimizing on the platform count wastes new money
 
-| b | Credited conversions gained by moving existing spend | Dollars moved |
-|---|---|---|
-| 0.3 | +20,198 (+8.7%) | $190K |
-| 0.5 | +35,801 (+15.4%) | $201K |
-| 0.7 | +53,329 (+22.9%) | $213K |
+The next 10% of budget ($94K), allocated on platform CPA and scored on booked conversions, buys 2,949 instead of 4,966 at b = 0.5: 41% fewer. The loss is 39% at b = 0.3 and 43% at b = 0.7.
 
-Each campaign stays within 50% to 150% of its current spend.
+## 3. The next dollar is expensive
 
-## 3. The next $100K is expensive
+After rebalancing, the next 10% costs $18.95 per booked conversion at b = 0.5, against a $4.04 average. The range is $13.63 (b = 0.7) to $31.29 (b = 0.3). The cheap conversions are already bought, and the best campaigns hit their caps first.
 
-After rebalancing, the next $100K buys 5,248 credited conversions at b = 0.5. That is $19.06 per conversion, against a portfolio average of $4.23. The range is $13.70 (b = 0.7) to $31.47 (b = 0.3). The cheap conversions are already bought, and the best campaigns hit their caps first.
+## 4. Response curves cannot be estimated from one month
 
-## 4. Optimizing on the vendor report wastes the new money
+Only 27 of 487 campaigns had enough clean day-to-day spend variation to fit b with a standard error under 0.1. 342 were too noisy and 117 had too few days. On the synthetic sample, where spend was varied at random, the same fit recovers the planted b (median error 0.048, 93% interval coverage). The difference is the point: real spend follows demand, so curves need experiments or an MMM, not a regression on reporting data.
 
-If the same $100K is allocated by post-click CPA and then scored on credited conversions, it buys 3,258 instead of 5,248 at b = 0.5. That is 38% fewer, at $30.69 per conversion instead of $19.06. The loss is 36% at b = 0.3 and 40% at b = 0.7.
+## Illustrations (depend on the assumed curve)
 
-## 5. A cut, rebalanced, still beats today
+- Rebalancing the current budget adds 35,799 booked conversions (+15%) at b = 0.5 (20,197 at b = 0.3; 53,328 at b = 0.7).
+- A 16% budget cut, rebalanced, still beats today: `budget_summary(-150000)` gives 258,479 booked conversions against 233,130.
 
-Cutting $150K (to $791K) and rebalancing what is left gives 258,479 credited conversions, against 233,129 today: +25,350 (+11%). The waste in the current plan is larger than the cut. Source: `budget_summary(-150000)`.
+These come from the curve assumption and from treating separate advertisers as one portfolio. Treat them as illustrations, not findings.
 
 ## Limits
 
-- b is assumed, not estimated. One month per campaign cannot identify a response curve.
-- The 50% to 150% bounds stand in for "no new auctions". Past them, the data says nothing.
-- Campaigns are separate advertisers in reality. The portfolio view is a method demo.
-- The gains in section 2 come from the curve assumption. A live test with holdouts would have to confirm them before money moves.
+- Campaigns are separate anonymized advertisers; the portfolio view is a method demo.
+- The 50% to 150% caps stand in for "no new auctions". Past them, the data says nothing.
+- A live holdout test would have to confirm any move before real money shifts.

@@ -4,14 +4,13 @@
    "name": "ds_campaigns",
    "displayName": "Campaigns",
    "queryLines": [
-    "SELECT g.campaign, g.spend_usd, g.post_click_conversions, g.credited_conversions, g.credit_share,\n",
-    "       g.cpa_post_click, g.cpa_credited, g.cpa_rank_post_click, g.cpa_rank_credited,\n",
-    "       g.cpa_quartile_post_click, g.cpa_quartile_credited, s.verdict,\n",
-    "       p.spend_after AS rebalance_spend, p.spend_change AS rebalance_change,\n",
+    "SELECT g.campaign_id, g.channel, g.spend, g.platform_conversions, g.booked_conversions, g.booked_share,\n",
+    "       g.cpa_platform, g.cpa_booked, g.cpa_rank_platform, g.cpa_rank_booked,\n",
+    "       s.verdict, p.spend_after AS rebalance_spend, p.spend_change AS rebalance_change,\n",
     "       CASE WHEN p.spend_change > 1 THEN 'Raise' WHEN p.spend_change < -1 THEN 'Cut' ELSE 'Hold' END AS rebalance_action\n",
-    "FROM campaign_economics_gold g\n",
-    "JOIN attribution_swing_gold s USING (campaign_id)\n",
-    "JOIN reallocation_plan_gold p ON p.campaign_id = g.campaign_id AND p.scenario = 'rebalance' AND p.elasticity = 0.5\n",
+    "FROM campaign_economics g\n",
+    "JOIN attribution_swing s USING (campaign_id)\n",
+    "JOIN rebalance_plan p USING (campaign_id)\n",
     "WHERE g.reliable\n"
    ]
   },
@@ -19,28 +18,26 @@
    "name": "ds_kpi",
    "displayName": "Headline numbers",
    "queryLines": [
-    "WITH e AS (SELECT SUM(spend_usd) AS spend, SUM(credited_conversions) AS credited, SUM(post_click_conversions) AS post_click FROM campaign_economics_gold),\n",
-    "r AS (SELECT * FROM reallocation_summary_gold WHERE elasticity = 0.5)\n",
-    "SELECT e.spend / e.credited AS cpa_credited,\n",
-    "       e.credited / e.post_click AS credit_share,\n",
-    "       (SELECT extra_credited FROM r WHERE scenario = 'rebalance') AS rebalance_gain,\n",
-    "       (SELECT extra_credited / credited_before FROM r WHERE scenario = 'rebalance') AS rebalance_gain_pct,\n",
-    "       (SELECT dollars_moved FROM r WHERE scenario = 'rebalance') AS rebalance_dollars_moved,\n",
-    "       (SELECT marginal_cpa_next_100k FROM r WHERE scenario = 'next_100k') AS marginal_cpa_next_100k,\n",
-    "       (SELECT marginal_cpa_next_100k FROM r WHERE scenario = 'next_100k_vendor_view') AS marginal_cpa_vendor_view\n",
+    "WITH e AS (SELECT SUM(spend) AS spend, SUM(booked_conversions) AS booked, SUM(platform_conversions) AS platform FROM campaign_economics),\n",
+    "r AS (SELECT * FROM scenario_summary WHERE elasticity = 0.5)\n",
+    "SELECT e.spend / e.booked AS cpa_booked,\n",
+    "       e.booked / e.platform AS booked_share,\n",
+    "       (SELECT gain_from_rebalancing FROM r WHERE scenario = 'rebalance') AS rebalance_gain,\n",
+    "       (SELECT cost_per_extra_conversion FROM r WHERE scenario = 'next_10pct' AND optimized_on = 'booked') AS marginal_cpa_next_10pct,\n",
+    "       (SELECT conversions_lost_vs_booked_plan / NULLIF(gain_from_extra_budget + conversions_lost_vs_booked_plan, 0)\n",
+    "          FROM r WHERE scenario = 'next_10pct' AND optimized_on = 'platform') AS share_lost_on_platform_numbers\n",
     "FROM e\n"
    ]
   },
   {
    "name": "ds_scenarios",
-   "displayName": "Next $100K scenarios",
+   "displayName": "Next 10% scenarios",
    "queryLines": [
     "SELECT concat('b = ', cast(elasticity AS string)) AS elasticity_label,\n",
-    "       CASE optimized_on WHEN 'credited' THEN 'Allocated on credited CPA' ELSE 'Allocated on vendor post-click CPA' END AS allocation_rule,\n",
-    "       extra_credited_vs_rebalance AS credited_from_next_100k,\n",
-    "       marginal_cpa_next_100k\n",
-    "FROM reallocation_summary_gold\n",
-    "WHERE scenario LIKE 'next_100k%'\n",
+    "       CASE optimized_on WHEN 'booked' THEN 'Allocated on booked CPA' ELSE 'Allocated on platform CPA' END AS allocation_rule,\n",
+    "       gain_from_extra_budget AS booked_from_next_10pct\n",
+    "FROM scenario_summary\n",
+    "WHERE scenario = 'next_10pct'\n",
     "ORDER BY elasticity, optimized_on\n"
    ]
   },
@@ -48,8 +45,29 @@
    "name": "ds_verdict",
    "displayName": "Attribution swing",
    "queryLines": [
-    "SELECT verdict, COUNT(*) AS campaigns, SUM(spend_usd) AS spend_usd\n",
-    "FROM attribution_swing_gold GROUP BY verdict\n"
+    "SELECT verdict, COUNT(*) AS campaigns, SUM(spend) AS spend\n",
+    "FROM attribution_swing GROUP BY verdict\n"
+   ]
+  },
+  {
+   "name": "ds_channel",
+   "displayName": "Reconciliation by channel",
+   "queryLines": [
+    "SELECT `Channel` AS channel, MEASURE(`Booked Share`) AS booked_share, MEASURE(`CPA Platform`) AS cpa_platform,\n",
+    "       MEASURE(`CPA Booked`) AS cpa_booked, MEASURE(`Spend`) AS spend\n",
+    "FROM reconciliation_metrics\n",
+    "GROUP BY ALL\n",
+    "ORDER BY booked_share\n"
+   ]
+  },
+  {
+   "name": "ds_weekly",
+   "displayName": "Reconciliation by week",
+   "queryLines": [
+    "SELECT `Week` AS week, MEASURE(`Platform Conversions`) AS platform_conversions, MEASURE(`Booked Conversions`) AS booked_conversions\n",
+    "FROM reconciliation_metrics\n",
+    "GROUP BY ALL\n",
+    "ORDER BY week\n"
    ]
   }
  ],
@@ -65,7 +83,7 @@
       "name": "header",
       "multilineTextboxSpec": {
        "lines": [
-        "# Where should the next dollar go?\n\n487 display campaigns, 30 days, real Criteo traffic (anonymized; spend indexed so the month totals $1M). **Credited** conversions are the ones the advertiser credited to Criteo. **Post-click** conversions are every conversion after a click, which is closer to what a vendor report shows. Only 54% of post-click conversions were credited, and the share swings from 26% to 77% between the 10th- and 90th-percentile campaigns. Reallocation assumes diminishing returns (conversions grow with spend^0.5) and keeps each campaign within 50% to 150% of today's spend."
+        "# Where should the next dollar go?\n\n**Platform** conversions are what the ad platforms report. **Booked** conversions are what your own books credit to each campaign. The gap between them changes which campaigns look efficient. The budget plans assume diminishing returns (conversions grow with spend^0.5) and keep each campaign within 50% to 150% of today's spend. Ask the linked Genie agent for any other budget, cap or assumption."
        ]
       }
      },
@@ -86,8 +104,8 @@
          "datasetName": "ds_kpi",
          "fields": [
           {
-           "name": "cpa_credited",
-           "expression": "`cpa_credited`"
+           "name": "cpa_booked",
+           "expression": "`cpa_booked`"
           }
          ],
          "disaggregated": true
@@ -99,7 +117,7 @@
        "widgetType": "counter",
        "encodings": {
         "value": {
-         "fieldName": "cpa_credited",
+         "fieldName": "cpa_booked",
          "format": {
           "type": "number-currency",
           "currencyCode": "USD",
@@ -111,10 +129,10 @@
         }
        },
        "frame": {
-        "title": "Credited CPA today",
+        "title": "Booked CPA today",
         "showTitle": true,
         "showDescription": true,
-        "description": "Spend / conversions the advertiser credited"
+        "description": "Spend / booked conversions"
        }
       }
      },
@@ -127,7 +145,7 @@
     },
     {
      "widget": {
-      "name": "kpi-credit-share",
+      "name": "kpi-booked-share",
       "queries": [
        {
         "name": "main_query",
@@ -135,8 +153,8 @@
          "datasetName": "ds_kpi",
          "fields": [
           {
-           "name": "credit_share",
-           "expression": "`credit_share`"
+           "name": "booked_share",
+           "expression": "`booked_share`"
           }
          ],
          "disaggregated": true
@@ -148,7 +166,7 @@
        "widgetType": "counter",
        "encodings": {
         "value": {
-         "fieldName": "credit_share",
+         "fieldName": "booked_share",
          "format": {
           "type": "number-percent",
           "decimalPlaces": {
@@ -159,64 +177,15 @@
         }
        },
        "frame": {
-        "title": "Share of conversions credited",
+        "title": "Platform conversions that show up in the books",
         "showTitle": true,
         "showDescription": true,
-        "description": "Credited / post-click conversions"
+        "description": "Booked / platform-reported conversions"
        }
       }
      },
      "position": {
       "x": 3,
-      "y": 3,
-      "width": 3,
-      "height": 3
-     }
-    },
-    {
-     "widget": {
-      "name": "kpi-rebalance",
-      "queries": [
-       {
-        "name": "main_query",
-        "query": {
-         "datasetName": "ds_kpi",
-         "fields": [
-          {
-           "name": "rebalance_gain",
-           "expression": "`rebalance_gain`"
-          }
-         ],
-         "disaggregated": true
-        }
-       }
-      ],
-      "spec": {
-       "version": 2,
-       "widgetType": "counter",
-       "encodings": {
-        "value": {
-         "fieldName": "rebalance_gain",
-         "format": {
-          "type": "number-plain",
-          "abbreviation": "compact",
-          "decimalPlaces": {
-           "type": "max",
-           "places": 1
-          }
-         }
-        }
-       },
-       "frame": {
-        "title": "Conversions gained by rebalancing",
-        "showTitle": true,
-        "showDescription": true,
-        "description": "Same budget, about $200K moved"
-       }
-      }
-     },
-     "position": {
-      "x": 6,
       "y": 3,
       "width": 3,
       "height": 3
@@ -232,8 +201,8 @@
          "datasetName": "ds_kpi",
          "fields": [
           {
-           "name": "marginal_cpa_next_100k",
-           "expression": "`marginal_cpa_next_100k`"
+           "name": "marginal_cpa_next_10pct",
+           "expression": "`marginal_cpa_next_10pct`"
           }
          ],
          "disaggregated": true
@@ -245,7 +214,7 @@
        "widgetType": "counter",
        "encodings": {
         "value": {
-         "fieldName": "marginal_cpa_next_100k",
+         "fieldName": "marginal_cpa_next_10pct",
          "format": {
           "type": "number-currency",
           "currencyCode": "USD",
@@ -257,10 +226,58 @@
         }
        },
        "frame": {
-        "title": "Cost of the next $100K, per conversion",
+        "title": "Cost of the next 10% of budget, per booked conversion",
         "showTitle": true,
         "showDescription": true,
-        "description": "After rebalancing. Average is $4.23"
+        "description": "After rebalancing, b = 0.5"
+       }
+      }
+     },
+     "position": {
+      "x": 6,
+      "y": 3,
+      "width": 3,
+      "height": 3
+     }
+    },
+    {
+     "widget": {
+      "name": "kpi-platform-loss",
+      "queries": [
+       {
+        "name": "main_query",
+        "query": {
+         "datasetName": "ds_kpi",
+         "fields": [
+          {
+           "name": "share_lost_on_platform_numbers",
+           "expression": "`share_lost_on_platform_numbers`"
+          }
+         ],
+         "disaggregated": true
+        }
+       }
+      ],
+      "spec": {
+       "version": 2,
+       "widgetType": "counter",
+       "encodings": {
+        "value": {
+         "fieldName": "share_lost_on_platform_numbers",
+         "format": {
+          "type": "number-percent",
+          "decimalPlaces": {
+           "type": "max",
+           "places": 0
+          }
+         }
+        }
+       },
+       "frame": {
+        "title": "Next 10% lost by optimizing on platform numbers",
+        "showTitle": true,
+        "showDescription": true,
+        "description": "Share of booked gain lost, b = 0.5"
        }
       }
      },
@@ -273,6 +290,158 @@
     },
     {
      "widget": {
+      "name": "channel-share",
+      "queries": [
+       {
+        "name": "main_query",
+        "query": {
+         "datasetName": "ds_channel",
+         "fields": [
+          {
+           "name": "channel",
+           "expression": "`channel`"
+          },
+          {
+           "name": "booked_share",
+           "expression": "`booked_share`"
+          },
+          {
+           "name": "cpa_platform",
+           "expression": "`cpa_platform`"
+          },
+          {
+           "name": "cpa_booked",
+           "expression": "`cpa_booked`"
+          }
+         ],
+         "disaggregated": true
+        }
+       }
+      ],
+      "spec": {
+       "version": 3,
+       "widgetType": "bar",
+       "encodings": {
+        "x": {
+         "fieldName": "booked_share",
+         "scale": {
+          "type": "quantitative"
+         },
+         "displayName": "Booked share",
+         "format": {
+          "type": "number-percent",
+          "decimalPlaces": {
+           "type": "max",
+           "places": 0
+          }
+         }
+        },
+        "y": {
+         "fieldName": "channel",
+         "scale": {
+          "type": "categorical"
+         },
+         "displayName": "Channel"
+        },
+        "label": {
+         "show": true
+        },
+        "extra": [
+         {
+          "fieldName": "cpa_platform",
+          "displayName": "CPA (platform)"
+         },
+         {
+          "fieldName": "cpa_booked",
+          "displayName": "CPA (booked)"
+         }
+        ]
+       },
+       "frame": {
+        "title": "Booked share by channel",
+        "showTitle": true,
+        "showDescription": true,
+        "description": "Share of platform-reported conversions that appear in the books. From the reconciliation_metrics metric view."
+       }
+      }
+     },
+     "position": {
+      "x": 0,
+      "y": 6,
+      "width": 6,
+      "height": 6
+     }
+    },
+    {
+     "widget": {
+      "name": "weekly",
+      "queries": [
+       {
+        "name": "main_query",
+        "query": {
+         "datasetName": "ds_weekly",
+         "fields": [
+          {
+           "name": "week",
+           "expression": "`week`"
+          },
+          {
+           "name": "platform_conversions",
+           "expression": "`platform_conversions`"
+          },
+          {
+           "name": "booked_conversions",
+           "expression": "`booked_conversions`"
+          }
+         ],
+         "disaggregated": true
+        }
+       }
+      ],
+      "spec": {
+       "version": 3,
+       "widgetType": "line",
+       "encodings": {
+        "x": {
+         "fieldName": "week",
+         "scale": {
+          "type": "temporal"
+         },
+         "displayName": "Week"
+        },
+        "y": {
+         "scale": {
+          "type": "quantitative"
+         },
+         "fields": [
+          {
+           "fieldName": "platform_conversions",
+           "displayName": "Platform-reported"
+          },
+          {
+           "fieldName": "booked_conversions",
+           "displayName": "Booked"
+          }
+         ]
+        }
+       },
+       "frame": {
+        "title": "Platform vs booked conversions by week",
+        "showTitle": true,
+        "showDescription": true,
+        "description": "The gap is the reconciliation problem."
+       }
+      }
+     },
+     "position": {
+      "x": 6,
+      "y": 6,
+      "width": 6,
+      "height": 6
+     }
+    },
+    {
+     "widget": {
       "name": "swing-scatter",
       "queries": [
        {
@@ -281,24 +450,24 @@
          "datasetName": "ds_campaigns",
          "fields": [
           {
-           "name": "cpa_rank_post_click",
-           "expression": "`cpa_rank_post_click`"
+           "name": "cpa_rank_platform",
+           "expression": "`cpa_rank_platform`"
           },
           {
-           "name": "cpa_rank_credited",
-           "expression": "`cpa_rank_credited`"
+           "name": "cpa_rank_booked",
+           "expression": "`cpa_rank_booked`"
           },
           {
            "name": "verdict",
            "expression": "`verdict`"
           },
           {
-           "name": "spend_usd",
-           "expression": "`spend_usd`"
+           "name": "spend",
+           "expression": "`spend`"
           },
           {
-           "name": "campaign",
-           "expression": "`campaign`"
+           "name": "campaign_id",
+           "expression": "`campaign_id`"
           }
          ],
          "disaggregated": true
@@ -310,18 +479,18 @@
        "widgetType": "scatter",
        "encodings": {
         "x": {
-         "fieldName": "cpa_rank_post_click",
+         "fieldName": "cpa_rank_platform",
          "scale": {
           "type": "quantitative"
          },
-         "displayName": "CPA rank, vendor post-click view (1 = cheapest)"
+         "displayName": "CPA rank on platform numbers (1 = cheapest)"
         },
         "y": {
-         "fieldName": "cpa_rank_credited",
+         "fieldName": "cpa_rank_booked",
          "scale": {
           "type": "quantitative"
          },
-         "displayName": "CPA rank, advertiser credited view"
+         "displayName": "CPA rank on booked numbers"
         },
         "color": {
          "fieldName": "verdict",
@@ -329,11 +498,11 @@
           "type": "categorical",
           "mappings": [
            {
-            "value": "Looks better in vendor report",
+            "value": "Looks better in platform report",
             "color": "#D1495B"
            },
            {
-            "value": "Looks worse in vendor report",
+            "value": "Looks worse in platform report",
             "color": "#2A9D8F"
            },
            {
@@ -345,7 +514,7 @@
          "displayName": "Quartile change"
         },
         "size": {
-         "fieldName": "spend_usd",
+         "fieldName": "spend",
          "scale": {
           "type": "quantitative"
          },
@@ -353,7 +522,7 @@
         },
         "extra": [
          {
-          "fieldName": "campaign",
+          "fieldName": "campaign_id",
           "displayName": "Campaign"
          }
         ]
@@ -362,13 +531,13 @@
         "title": "Same campaigns, two rankings",
         "showTitle": true,
         "showDescription": true,
-        "description": "Points off the diagonal rank differently depending on whose conversion count you trust. Red = looks better in the vendor report than in the advertiser's books."
+        "description": "Points off the diagonal rank differently depending on whose conversion count you trust. Red = looks better in the platform report than in the books."
        }
       }
      },
      "position": {
       "x": 0,
-      "y": 6,
+      "y": 12,
       "width": 7,
       "height": 7
      }
@@ -387,8 +556,8 @@
            "expression": "`verdict`"
           },
           {
-           "name": "spend_usd",
-           "expression": "`spend_usd`"
+           "name": "spend",
+           "expression": "`spend`"
           },
           {
            "name": "campaigns",
@@ -404,7 +573,7 @@
        "widgetType": "bar",
        "encodings": {
         "x": {
-         "fieldName": "spend_usd",
+         "fieldName": "spend",
          "scale": {
           "type": "quantitative"
          },
@@ -424,7 +593,7 @@
          "scale": {
           "type": "categorical"
          },
-         "displayName": "CPA quartile, vendor vs advertiser"
+         "displayName": "CPA quartile, platform vs books"
         },
         "color": {
          "fieldName": "verdict",
@@ -432,11 +601,11 @@
           "type": "categorical",
           "mappings": [
            {
-            "value": "Looks better in vendor report",
+            "value": "Looks better in platform report",
             "color": "#D1495B"
            },
            {
-            "value": "Looks worse in vendor report",
+            "value": "Looks worse in platform report",
             "color": "#2A9D8F"
            },
            {
@@ -460,20 +629,20 @@
         "title": "Spend that changes CPA quartile",
         "showTitle": true,
         "showDescription": true,
-        "description": "$197K sits in campaigns that look better in the vendor report than in the advertiser's books."
+        "description": "Reliable campaigns (30+ booked conversions) only."
        }
       }
      },
      "position": {
       "x": 7,
-      "y": 6,
+      "y": 12,
       "width": 5,
       "height": 7
      }
     },
     {
      "widget": {
-      "name": "next-100k",
+      "name": "next-10pct",
       "queries": [
        {
         "name": "main_query",
@@ -489,8 +658,8 @@
            "expression": "`allocation_rule`"
           },
           {
-           "name": "credited_from_next_100k",
-           "expression": "`credited_from_next_100k`"
+           "name": "booked_from_next_10pct",
+           "expression": "`booked_from_next_10pct`"
           }
          ],
          "disaggregated": true
@@ -512,11 +681,11 @@
          "displayName": "Assumed diminishing returns"
         },
         "y": {
-         "fieldName": "credited_from_next_100k",
+         "fieldName": "booked_from_next_10pct",
          "scale": {
           "type": "quantitative"
          },
-         "displayName": "Credited conversions from the next $100K",
+         "displayName": "Booked conversions from the next 10%",
          "format": {
           "type": "number-plain",
           "abbreviation": "compact",
@@ -532,11 +701,11 @@
           "type": "categorical",
           "mappings": [
            {
-            "value": "Allocated on credited CPA",
+            "value": "Allocated on booked CPA",
             "color": "#2A9D8F"
            },
            {
-            "value": "Allocated on vendor post-click CPA",
+            "value": "Allocated on platform CPA",
             "color": "#D1495B"
            }
           ]
@@ -548,16 +717,16 @@
         }
        },
        "frame": {
-        "title": "The next $100K: whose numbers you optimize on",
+        "title": "The next 10% of budget: whose numbers you optimize on",
         "showTitle": true,
         "showDescription": true,
-        "description": "Allocating by the vendor's post-click CPA buys 36-40% fewer credited conversions than allocating by credited CPA."
+        "description": "Same money, scored on booked conversions, after rebalancing."
        }
       }
      },
      "position": {
       "x": 0,
-      "y": 13,
+      "y": 19,
       "width": 6,
       "height": 6
      }
@@ -572,8 +741,8 @@
          "datasetName": "ds_campaigns",
          "fields": [
           {
-           "name": "campaign",
-           "expression": "`campaign`"
+           "name": "campaign_id",
+           "expression": "`campaign_id`"
           },
           {
            "name": "rebalance_change",
@@ -599,7 +768,7 @@
        "widgetType": "bar",
        "encodings": {
         "x": {
-         "fieldName": "campaign",
+         "fieldName": "campaign_id",
          "scale": {
           "type": "categorical",
           "sort": {
@@ -656,7 +825,7 @@
      },
      "position": {
       "x": 6,
-      "y": 13,
+      "y": 19,
       "width": 6,
       "height": 6
      }
@@ -671,32 +840,36 @@
          "datasetName": "ds_campaigns",
          "fields": [
           {
-           "name": "campaign",
-           "expression": "`campaign`"
+           "name": "campaign_id",
+           "expression": "`campaign_id`"
           },
           {
-           "name": "spend_usd",
-           "expression": "`spend_usd`"
+           "name": "channel",
+           "expression": "`channel`"
           },
           {
-           "name": "post_click_conversions",
-           "expression": "`post_click_conversions`"
+           "name": "spend",
+           "expression": "`spend`"
           },
           {
-           "name": "credited_conversions",
-           "expression": "`credited_conversions`"
+           "name": "platform_conversions",
+           "expression": "`platform_conversions`"
           },
           {
-           "name": "credit_share",
-           "expression": "`credit_share`"
+           "name": "booked_conversions",
+           "expression": "`booked_conversions`"
           },
           {
-           "name": "cpa_post_click",
-           "expression": "`cpa_post_click`"
+           "name": "booked_share",
+           "expression": "`booked_share`"
           },
           {
-           "name": "cpa_credited",
-           "expression": "`cpa_credited`"
+           "name": "cpa_platform",
+           "expression": "`cpa_platform`"
+          },
+          {
+           "name": "cpa_booked",
+           "expression": "`cpa_booked`"
           },
           {
            "name": "verdict",
@@ -721,11 +894,15 @@
        "encodings": {
         "columns": [
          {
-          "fieldName": "campaign",
+          "fieldName": "campaign_id",
           "displayName": "Campaign"
          },
          {
-          "fieldName": "spend_usd",
+          "fieldName": "channel",
+          "displayName": "Channel"
+         },
+         {
+          "fieldName": "spend",
           "displayName": "Spend",
           "format": {
            "type": "number-currency",
@@ -738,8 +915,8 @@
           }
          },
          {
-          "fieldName": "post_click_conversions",
-          "displayName": "Post-click conv.",
+          "fieldName": "platform_conversions",
+          "displayName": "Platform conv.",
           "format": {
            "type": "number",
            "decimalPlaces": {
@@ -749,8 +926,8 @@
           }
          },
          {
-          "fieldName": "credited_conversions",
-          "displayName": "Credited conv.",
+          "fieldName": "booked_conversions",
+          "displayName": "Booked conv.",
           "format": {
            "type": "number",
            "decimalPlaces": {
@@ -760,8 +937,8 @@
           }
          },
          {
-          "fieldName": "credit_share",
-          "displayName": "Credit share",
+          "fieldName": "booked_share",
+          "displayName": "Booked share",
           "format": {
            "type": "number-percent",
            "decimalPlaces": {
@@ -771,8 +948,8 @@
           }
          },
          {
-          "fieldName": "cpa_post_click",
-          "displayName": "CPA (post-click)",
+          "fieldName": "cpa_platform",
+          "displayName": "CPA (platform)",
           "format": {
            "type": "number-currency",
            "currencyCode": "USD",
@@ -783,8 +960,8 @@
           }
          },
          {
-          "fieldName": "cpa_credited",
-          "displayName": "CPA (credited)",
+          "fieldName": "cpa_booked",
+          "displayName": "CPA (booked)",
           "format": {
            "type": "number-currency",
            "currencyCode": "USD",
@@ -796,7 +973,7 @@
          },
          {
           "fieldName": "verdict",
-          "displayName": "Vendor vs advertiser"
+          "displayName": "Platform vs books"
          },
          {
           "fieldName": "rebalance_action",
@@ -818,14 +995,14 @@
         ]
        },
        "frame": {
-        "title": "Campaign detail (487 campaigns with 30+ credited conversions)",
+        "title": "Campaign detail (campaigns with 30+ booked conversions)",
         "showTitle": true
        }
       }
      },
      "position": {
       "x": 0,
-      "y": 19,
+      "y": 25,
       "width": 12,
       "height": 8
      }
@@ -835,13 +1012,13 @@
       "name": "footer",
       "multilineTextboxSpec": {
        "lines": [
-        "Data: Criteo Attribution Modeling for Bidding dataset (Diemert et al. 2017), CC BY-NC-SA 4.0. Campaign IDs are anonymized and cost is a transformed unit; results show method, not findings about real advertisers. Diminishing-returns exponent is assumed; see the reallocation notebook for b = 0.3 and 0.7."
+        "Booked conversions are the advertiser's attribution, not proven incrementality. The diminishing-returns exponent is an assumption: scenario_summary shows b = 0.3 and 0.7, and response_curves holds per-campaign fits as a check. Test before moving real money."
        ]
       }
      },
      "position": {
       "x": 0,
-      "y": 27,
+      "y": 33,
       "width": 12,
       "height": 2
      }

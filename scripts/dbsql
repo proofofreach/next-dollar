@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Run one SQL statement on the workspace SQL warehouse and print the result as TSV.
 # Usage: scripts/dbsql "select 1"   or   scripts/dbsql -f file.sql (statements split on lines ending with ';')
+# {{catalog}} and {{schema}} in files are replaced by DBSQL_CATALOG / DBSQL_SCHEMA (default workspace / next_dollar).
 set -euo pipefail
 # Warehouse: DBSQL_WAREHOUSE if set, otherwise the first SQL warehouse in the workspace.
 WH="${DBSQL_WAREHOUSE:-$(databricks warehouses list -o json | jq -r '.[0].id')}"
@@ -21,8 +22,8 @@ if [[ "${1:-}" == "-f" ]]; then
   while IFS= read -r line || [[ -n "$line" ]]; do
     [[ "$line" =~ ^[[:space:]]*-- ]] && continue
     stmt+="$line"$'\n'
-    if [[ "$line" =~ \;[[:space:]]*$ ]]; then echo ">> ${stmt:0:80}" | head -1 >&2; run "$stmt"; stmt=""; fi
-  done < "$2"
+    if [[ "$line" =~ \;[[:space:]]*$ ]]; then echo ">> $(grep -m1 -v '^[[:space:]]*$' <<<"$stmt" | cut -c1-90)" >&2; run "$stmt"; stmt=""; fi
+  done < <(sed -e "s/{{catalog}}/${DBSQL_CATALOG:-workspace}/g" -e "s/{{schema}}/${DBSQL_SCHEMA:-next_dollar}/g" "$2")
   if [[ -n "${stmt//[[:space:]]/}" ]]; then run "$stmt"; fi
 else
   run "$1"
