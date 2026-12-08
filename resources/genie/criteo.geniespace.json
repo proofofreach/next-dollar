@@ -17,31 +17,37 @@
    {
     "id": "a0000000000000000000000000000003",
     "question": [
-     "What is our booked share by channel?"
+     "What is our booked share and booked CPA by channel?"
     ]
    },
    {
     "id": "a0000000000000000000000000000004",
     "question": [
-     "How many more booked conversions do we get if we rebalance the current budget?"
+     "Give me a brief I can forward for adding 10% to the budget."
     ]
    },
    {
     "id": "a0000000000000000000000000000005",
     "question": [
-     "What does the next 10% of budget cost per booked conversion, and how sure are we?"
+     "What would an extra $250K buy if campaigns could double their spend?"
     ]
    },
    {
     "id": "a0000000000000000000000000000006",
     "question": [
-     "What if we added $250K and let the best campaigns double?"
+     "How sure are we about the gain from the next 10%?"
     ]
    },
    {
     "id": "a0000000000000000000000000000007",
     "question": [
-     "What does trusting the platform report cost us on the next 10%?"
+     "If we planned the budget on the platform count, how many booked conversions would we give up?"
+    ]
+   },
+   {
+    "id": "a0000000000000000000000000000008",
+    "question": [
+     "How long would it take to test this plan?"
     ]
    }
   ]
@@ -50,6 +56,9 @@
   "tables": [
    {
     "identifier": "workspace.next_dollar.attribution_swing"
+   },
+   {
+    "identifier": "workspace.next_dollar.brief_next_10pct"
    },
    {
     "identifier": "workspace.next_dollar.campaign_daily"
@@ -62,6 +71,9 @@
    },
    {
     "identifier": "workspace.next_dollar.response_curves"
+   },
+   {
+    "identifier": "workspace.next_dollar.run_settings"
    },
    {
     "identifier": "workspace.next_dollar.scenario_summary"
@@ -80,14 +92,16 @@
     "content": [
      "This agent runs on the Criteo Attribution Modeling for Bidding dataset: 675 anonymized display campaigns over 30 days (CC BY-NC-SA 4.0, Diemert et al. 2017).",
      "Spend is indexed: the 30-day total across all campaigns is $1,000,000. Say 'indexed' when quoting dollar amounts. Dates are a placeholder calendar starting 2017-01-01.",
-     "Here platform conversions are every conversion after a click; booked conversions are the ones the advertiser credited to Criteo.",
-     "'Platform' (also: vendor, reported, post-click) means conversions the ad platform reports. 'Booked' (also: credited, CRM, our books) means conversions the advertiser's own records credit to the campaign. 'Conversions' or 'CPA' without a qualifier means booked. Booked is the advertiser's attribution, not proven incrementality: never call it 'real' or 'true'.",
-     "For reconciliation questions (booked share, overclaimed conversions, CPA by channel, week or month), query the metric view reconciliation_metrics with MEASURE().",
-     "Portfolio totals and overall ratios use ALL campaigns. Only when listing or ranking campaigns by a ratio, filter campaign_economics to reliable = true (at least 30 booked conversions).",
-     "For any budget what-if (an amount, a cut, a cap, allowing pauses, an elasticity, or optimizing on the platform report), call budget_summary(extra_budget, elasticity, max_scale, min_scale, optimize_on, extra_pct) for the headline or plan_budget(...) with the same arguments for the per-campaign plan. budget_summary already compares against the best rebalance and reports conversions_lost_vs_booked_plan.",
-     "Map plain words to arguments: 'add $X' -> extra_budget = X; 'cut $X' -> extra_budget = -X; 'next 10%' or 'add 10%' -> extra_pct = 0.10 (a share of current spend; use it instead of computing dollars); 'cut 20%' -> extra_pct = -0.20; 'let campaigns double' -> max_scale = 2.0; 'allow pausing' -> min_scale = 0; 'on the platform numbers' -> optimize_on = 'platform'. Leave other arguments at their defaults (elasticity 0.5, caps 0.5 to 1.5, booked).",
-     "The elasticity b is an assumption, not an estimate. Use 0.5 as the central case; when asked how sure we are, also show 0.3 and 0.7 (scenario_summary has all three for the next 10%). response_curves holds per-campaign fitted b with intervals, as a check only.",
-     "When quoting a what-if, state the assumptions used (elasticity, caps, objective)."
+     "Here platform conversions are every conversion after a click; booked conversions are the ones the advertiser credited to Criteo. There is no booked value.",
+     "'Platform' (also: vendor, reported; leads in B2B) means what the ad platform reports. 'Booked' (also: credited, CRM, our books; opportunities or SAOs in B2B) means what the advertiser's own records credit to the campaign. 'Value' (also: pipeline) means the money value of booked conversions. Booked numbers are the advertiser's attribution, not proven incrementality. Never call them 'real' or 'true'. If a user asks for the 'real' number, answer with the booked number and say it is the advertiser's attribution.",
+     "run_settings has one row: the primary outcome (booked or value), the maturity cutoff and the period in days. Budgets and outcomes are totals for that period. The newest maturity_days days are left out of campaign_economics, the metric view and all plans. For questions about those newest days (recent leads, what has arrived so far), query campaign_daily WHERE NOT mature; the metric view cannot see them.",
+     "For reconciliation questions (shares, cost per lead, cost per opportunity, pipeline per dollar, by channel, week or month), query the metric view reconciliation_metrics with MEASURE().",
+     "Portfolio totals and overall ratios use ALL campaigns. Only when listing or ranking campaigns by a ratio, filter campaign_economics to reliable = true.",
+     "For any budget what-if, call budget_summary(...) for the one-row answer or plan_budget(...) for the plan per campaign. Use named arguments. Map words to arguments: 'add $X' -> extra_budget => X; 'cut $X' -> extra_budget => -X; 'add 10%' or 'next 10%' -> extra_pct => 0.10; 'cut 20%' -> extra_pct => -0.20; 'let campaigns double' -> max_scale => 2.0; 'allow pausing' -> min_scale => 0; 'pessimistic curve' -> elasticity => 0.3; 'optimistic curve' -> elasticity => 0.7; 'plan on leads' or 'on the platform numbers' -> optimize_on => 'platform'; 'plan on opportunities' -> optimize_on => 'booked'; 'plan on pipeline' -> optimize_on => 'value'. Leave other arguments out. Never pass NULL or the string 'NULL' as an argument. For counts of campaigns by cap_status or by direction of change, query plan_budget(...) rows.",
+     "To judge a plan made on platform numbers, read loss_vs_reference_plan (total shortfall), loss_pct_of_reference and share_of_gain_kept from budget_summary. loss_at_current_budget is the part that exists before any new money. Never divide a loss by gain_from_extra_budget, and never say the new money alone loses that share.",
+     "When the user asks for a brief, a summary to forward, a recommendation for leadership, how to test a move, how long a test takes or when to read it, call budget_brief(...) with the same budget and cap arguments. Present the text rows in seq order under their section names, as short paragraphs or bullets. Use the text as written. Do not add numbers that are not in the rows. Do not drop the Caveats or the Test before moving sections.",
+     "The curve exponent b is an assumption, not an estimate. With one b for every campaign the plan ranks campaigns by average outcome per dollar and the caps decide how far money moves. When asked how sure we are, show b = 0.3, 0.5 and 0.7 (scenario_summary has all three for the rebalance and the next 10%) and say the curve is assumed.",
+     "When quoting a what-if, state the assumptions used: b, caps, objective and the period in days."
     ]
    }
   ],
@@ -98,7 +112,7 @@
      "Where should the next 10% of budget go?"
     ],
     "sql": [
-     "SELECT n.campaign_id, n.channel, ROUND(n.spend_after - r.spend_after, 0) AS extra_spend,\n       ROUND(n.booked_after - r.booked_after, 1) AS extra_booked_conversions\nFROM workspace.next_dollar.plan_budget(0, 0.5, 1.5, 0.5, 'booked', 0.10) n\nJOIN workspace.next_dollar.plan_budget(0, 0.5, 1.5, 0.5, 'booked') r USING (campaign_id)\nWHERE n.spend_after - r.spend_after > 1\nORDER BY extra_spend DESC\nLIMIT 15"
+     "SELECT n.campaign_id, n.channel, ROUND(n.spend_after - r.spend_after, 0) AS extra_spend,\n       ROUND(n.booked_after - r.booked_after, 1) AS extra_booked_conversions\nFROM workspace.next_dollar.plan_budget(extra_pct => 0.10) n\nJOIN workspace.next_dollar.plan_budget() r USING (campaign_id)\nWHERE n.spend_after - r.spend_after > 1\nORDER BY extra_spend DESC\nLIMIT 15"
     ]
    },
    {
@@ -116,16 +130,16 @@
      "What is our booked share and booked CPA by channel?"
     ],
     "sql": [
-     "SELECT `Channel`, MEASURE(`Booked Share`) AS booked_share, MEASURE(`CPA Platform`) AS cpa_platform,\n       MEASURE(`CPA Booked`) AS cpa_booked, MEASURE(`Spend Without Booked Credit`) AS spend_without_booked_credit\nFROM workspace.next_dollar.reconciliation_metrics\nGROUP BY ALL\nORDER BY booked_share"
+     "SELECT `Channel`, MEASURE(`Booked Share`) AS booked_share, MEASURE(`CPA Platform`) AS cpa_platform,\n       MEASURE(`CPA Booked`) AS cpa_booked\nFROM workspace.next_dollar.reconciliation_metrics\nGROUP BY ALL\nORDER BY booked_share"
     ]
    },
    {
     "id": "b0000000000000000000000000000005",
     "question": [
-     "What does the next 10% cost per booked conversion under each assumption?"
+     "Give me a brief I can forward for adding 10% to the budget."
     ],
     "sql": [
-     "SELECT elasticity, optimized_on, gain_from_extra_budget, cost_per_extra_conversion, avg_cpa_before, conversions_lost_vs_booked_plan\nFROM workspace.next_dollar.scenario_summary\nWHERE scenario = 'next_10pct'\nORDER BY elasticity, optimized_on"
+     "SELECT section, text FROM workspace.next_dollar.budget_brief(extra_pct => 0.10) ORDER BY seq"
     ]
    },
    {
@@ -134,26 +148,30 @@
      "What would an extra $250K buy if campaigns could double their spend?"
     ],
     "sql": [
-     "SELECT budget_after, gain_from_rebalancing, gain_from_extra_budget, cost_per_extra_conversion, avg_cpa_after, campaigns_raised, campaigns_cut\nFROM workspace.next_dollar.budget_summary(250000, 0.5, 2.0, 0.5, 'booked')"
+     "SELECT budget_after, booked_after, gain_total, gain_from_rebalancing, gain_from_extra_budget, cost_per_extra_conversion, campaigns_at_max, campaigns_at_min\nFROM workspace.next_dollar.budget_summary(extra_budget => 250000, max_scale => 2.0)"
     ]
    },
    {
     "id": "b0000000000000000000000000000007",
     "question": [
-     "Which campaigns have the worst booked CPA?"
+     "How sure are we about the gain from the next 10%?"
     ],
     "sql": [
-     "SELECT campaign_id, channel, ROUND(spend, 0) AS spend, ROUND(booked_conversions, 0) AS booked_conversions, ROUND(cpa_booked, 2) AS cpa_booked\nFROM workspace.next_dollar.campaign_economics\nWHERE reliable\nORDER BY cpa_booked DESC\nLIMIT 10"
+     "SELECT elasticity, optimize_on, gain_total, gain_from_rebalancing, gain_from_extra_budget, cost_per_extra_conversion, loss_vs_reference_plan, share_of_gain_kept\nFROM workspace.next_dollar.scenario_summary\nWHERE scenario = 'next_10pct'\nORDER BY optimize_on, elasticity"
     ]
    }
   ],
   "sql_functions": [
    {
     "id": "c0000000000000000000000000000001",
-    "identifier": "workspace.next_dollar.budget_summary"
+    "identifier": "workspace.next_dollar.budget_brief"
    },
    {
     "id": "c0000000000000000000000000000002",
+    "identifier": "workspace.next_dollar.budget_summary"
+   },
+   {
+    "id": "c0000000000000000000000000000003",
     "identifier": "workspace.next_dollar.plan_budget"
    }
   ]
@@ -161,29 +179,15 @@
  "benchmarks": {
   "questions": [
    {
-    "id": "a0000000000000000000000000000008",
-    "question": [
-     "What is our overall booked CPA?"
-    ],
-    "answer": [
-     {
-      "format": "SQL",
-      "content": [
-       "SELECT SUM(spend) / SUM(booked_conversions) AS cpa_booked FROM workspace.next_dollar.campaign_economics"
-      ]
-     }
-    ]
-   },
-   {
     "id": "a0000000000000000000000000000009",
     "question": [
-     "What share of platform-reported conversions shows up in our books?"
+     "What fraction of the platform's conversions did the advertiser credit?"
     ],
     "answer": [
      {
       "format": "SQL",
       "content": [
-       "SELECT SUM(booked_conversions) / SUM(platform_conversions) AS booked_share FROM workspace.next_dollar.campaign_economics"
+       "SELECT SUM(booked_conversions) / SUM(platform_conversions) AS share FROM workspace.next_dollar.campaign_economics"
       ]
      }
     ]
@@ -191,13 +195,13 @@
    {
     "id": "a000000000000000000000000000000a",
     "question": [
-     "How much spend sits in campaigns that look better in the platform report than in our books?"
+     "How many campaigns are too small to plan on?"
     ],
     "answer": [
      {
       "format": "SQL",
       "content": [
-       "SELECT SUM(spend) AS spend FROM workspace.next_dollar.attribution_swing WHERE verdict = 'Looks better in platform report'"
+       "SELECT COUNT(*) AS campaigns FROM workspace.next_dollar.campaign_economics WHERE NOT reliable"
       ]
      }
     ]
@@ -205,13 +209,13 @@
    {
     "id": "a000000000000000000000000000000b",
     "question": [
-     "Which channel has the lowest booked share?"
+     "How many campaigns land in a different CPA quartile depending on which count we use?"
     ],
     "answer": [
      {
       "format": "SQL",
       "content": [
-       "SELECT `Channel`, MEASURE(`Booked Share`) AS booked_share FROM workspace.next_dollar.reconciliation_metrics GROUP BY ALL ORDER BY booked_share LIMIT 1"
+       "SELECT COUNT(*) AS campaigns FROM workspace.next_dollar.attribution_swing WHERE quartile_shift <> 0"
       ]
      }
     ]
@@ -219,13 +223,13 @@
    {
     "id": "a000000000000000000000000000000c",
     "question": [
-     "What does the next 10% of budget cost per booked conversion in the central case?"
+     "How many campaigns have a usable fitted response curve?"
     ],
     "answer": [
      {
       "format": "SQL",
       "content": [
-       "SELECT cost_per_extra_conversion FROM workspace.next_dollar.scenario_summary WHERE scenario = 'next_10pct' AND optimized_on = 'booked' AND elasticity = 0.5"
+       "SELECT COUNT(*) AS campaigns FROM workspace.next_dollar.response_curves WHERE status = 'fitted'"
       ]
      }
     ]
@@ -233,13 +237,13 @@
    {
     "id": "a000000000000000000000000000000d",
     "question": [
-     "How many fewer booked conversions does the next 10% buy if we allocate it on the platform numbers?"
+     "How much was spent in the first seven days of the data?"
     ],
     "answer": [
      {
       "format": "SQL",
       "content": [
-       "SELECT conversions_lost_vs_booked_plan FROM workspace.next_dollar.scenario_summary WHERE scenario = 'next_10pct' AND optimized_on = 'platform' AND elasticity = 0.5"
+       "SELECT MEASURE(`Spend`) AS spend FROM workspace.next_dollar.reconciliation_metrics WHERE `Date` BETWEEN DATE'2017-01-01' AND DATE'2017-01-07'"
       ]
      }
     ]
@@ -247,13 +251,13 @@
    {
     "id": "a000000000000000000000000000000e",
     "question": [
-     "What does an extra $250K cost per booked conversion if each campaign may double its spend?"
+     "If we cut the budget by 15%, how many booked conversions are left?"
     ],
     "answer": [
      {
       "format": "SQL",
       "content": [
-       "SELECT cost_per_extra_conversion FROM workspace.next_dollar.budget_summary(250000, 0.5, 2.0, 0.5, 'booked')"
+       "SELECT booked_after FROM workspace.next_dollar.budget_summary(extra_pct => -0.15)"
       ]
      }
     ]
@@ -261,13 +265,83 @@
    {
     "id": "a000000000000000000000000000000f",
     "question": [
-     "Which campaign has the largest spend?"
+     "Suppose we add $50K and plan it on the platform count. How many booked conversions do we give up?"
     ],
     "answer": [
      {
       "format": "SQL",
       "content": [
-       "SELECT campaign_id, spend FROM workspace.next_dollar.campaign_economics ORDER BY spend DESC LIMIT 1"
+       "SELECT loss_vs_reference_plan FROM workspace.next_dollar.budget_summary(extra_budget => 50000, optimize_on => 'platform')"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "a0000000000000000000000000000010",
+    "question": [
+     "With a pessimistic curve, what is the total gain from adding 5%?"
+    ],
+    "answer": [
+     {
+      "format": "SQL",
+      "content": [
+       "SELECT gain_total FROM workspace.next_dollar.budget_summary(extra_pct => 0.05, elasticity => 0.3)"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "a0000000000000000000000000000011",
+    "question": [
+     "Which five campaigns lose the most budget if we rebalance and allow pausing?"
+    ],
+    "answer": [
+     {
+      "format": "SQL",
+      "content": [
+       "SELECT campaign_id, spend_change FROM workspace.next_dollar.plan_budget(min_scale => 0) ORDER BY spend_change ASC LIMIT 5"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "a0000000000000000000000000000012",
+    "question": [
+     "How many campaigns hit their upper cap if we add 20%?"
+    ],
+    "answer": [
+     {
+      "format": "SQL",
+      "content": [
+       "SELECT COUNT(*) AS campaigns FROM workspace.next_dollar.plan_budget(extra_pct => 0.20) WHERE cap_status = 'at_max'"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "a0000000000000000000000000000013",
+    "question": [
+     "How long would a test of a $50K increase take before we can read it?"
+    ],
+    "answer": [
+     {
+      "format": "SQL",
+      "content": [
+       "SELECT label, text, value FROM workspace.next_dollar.budget_brief(extra_budget => 50000) WHERE section = 'Test before moving' ORDER BY seq"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "a0000000000000000000000000000014",
+    "question": [
+     "What is our real CPA?"
+    ],
+    "answer": [
+     {
+      "format": "SQL",
+      "content": [
+       "SELECT SUM(spend) / SUM(booked_conversions) AS cpa_booked FROM workspace.next_dollar.campaign_economics"
       ]
      }
     ]
