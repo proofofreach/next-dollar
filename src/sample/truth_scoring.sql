@@ -29,24 +29,47 @@ select 'hill_saturated_winners', campaign_id, s0, v0, 'hill', cast(null as doubl
 create or replace table truth_plans
 comment 'Synthetic data only: the plans that truth scoring scores, per scenario (rebalance, next_10pct), default caps 50-150%. today and pro_rata are baselines; the others come from plan_budget.'
 as
-select 'rebalance' as scenario, 'today' as plan, cast(null as double) as assumed_b, campaign_id, spend_before as spend_after from plan_budget(0, 0.5, 1.5, 0.5, 'value')
-union all select 'next_10pct', 'today', null, campaign_id, spend_before from plan_budget(0, 0.5, 1.5, 0.5, 'value')
-union all select 'next_10pct', 'pro_rata', null, campaign_id, spend_before * 1.1 from plan_budget(0, 0.5, 1.5, 0.5, 'value')
-union all select 'rebalance', 'platform_led', 0.5, campaign_id, spend_after from plan_budget(0, 0.5, 1.5, 0.5, 'platform')
-union all select 'next_10pct', 'platform_led', 0.5, campaign_id, spend_after from plan_budget(0, 0.5, 1.5, 0.5, 'platform', 0.10)
-union all select 'rebalance', 'booked_led', 0.5, campaign_id, spend_after from plan_budget(0, 0.5, 1.5, 0.5, 'booked')
-union all select 'next_10pct', 'booked_led', 0.5, campaign_id, spend_after from plan_budget(0, 0.5, 1.5, 0.5, 'booked', 0.10)
-union all select 'rebalance', 'value_led', 0.3, campaign_id, spend_after from plan_budget(0, 0.3, 1.5, 0.5, 'value')
-union all select 'next_10pct', 'value_led', 0.3, campaign_id, spend_after from plan_budget(0, 0.3, 1.5, 0.5, 'value', 0.10)
-union all select 'rebalance', 'value_led', 0.5, campaign_id, spend_after from plan_budget(0, 0.5, 1.5, 0.5, 'value')
-union all select 'next_10pct', 'value_led', 0.5, campaign_id, spend_after from plan_budget(0, 0.5, 1.5, 0.5, 'value', 0.10)
-union all select 'rebalance', 'value_led', 0.7, campaign_id, spend_after from plan_budget(0, 0.7, 1.5, 0.5, 'value')
-union all select 'next_10pct', 'value_led', 0.7, campaign_id, spend_after from plan_budget(0, 0.7, 1.5, 0.5, 'value', 0.10);
+-- All plans come from one plan_budget_many call (the engine behind plan_budget). today and pro_rata read spend_before.
+with pp as (
+  select * from plan_budget_many(transform(array(
+      named_struct('plan_id', 1,  'b', 0.5d, 'obj', 'value',    'pct', cast(null as double)),
+      named_struct('plan_id', 2,  'b', 0.5d, 'obj', 'platform', 'pct', cast(null as double)),
+      named_struct('plan_id', 3,  'b', 0.5d, 'obj', 'platform', 'pct', 0.10d),
+      named_struct('plan_id', 4,  'b', 0.5d, 'obj', 'booked',   'pct', cast(null as double)),
+      named_struct('plan_id', 5,  'b', 0.5d, 'obj', 'booked',   'pct', 0.10d),
+      named_struct('plan_id', 6,  'b', 0.3d, 'obj', 'value',    'pct', cast(null as double)),
+      named_struct('plan_id', 7,  'b', 0.3d, 'obj', 'value',    'pct', 0.10d),
+      named_struct('plan_id', 8,  'b', 0.5d, 'obj', 'value',    'pct', 0.10d),
+      named_struct('plan_id', 9,  'b', 0.7d, 'obj', 'value',    'pct', cast(null as double)),
+      named_struct('plan_id', 10, 'b', 0.7d, 'obj', 'value',    'pct', 0.10d)),
+    x -> named_struct('plan_id', x.plan_id, 'extra_budget', 0d, 'elasticity', x.b, 'max_scale', 1.5d, 'min_scale', 0.5d,
+                      'optimize_on', x.obj, 'extra_pct', x.pct)))
+),
+spec as (
+  select * from values
+    (1,  'rebalance',  'today',        cast(null as double), 'before'),
+    (1,  'next_10pct', 'today',        null,                 'before'),
+    (1,  'next_10pct', 'pro_rata',     null,                 'pro_rata'),
+    (2,  'rebalance',  'platform_led', 0.5d,                 'after'),
+    (3,  'next_10pct', 'platform_led', 0.5d,                 'after'),
+    (4,  'rebalance',  'booked_led',   0.5d,                 'after'),
+    (5,  'next_10pct', 'booked_led',   0.5d,                 'after'),
+    (6,  'rebalance',  'value_led',    0.3d,                 'after'),
+    (7,  'next_10pct', 'value_led',    0.3d,                 'after'),
+    (1,  'rebalance',  'value_led',    0.5d,                 'after'),
+    (8,  'next_10pct', 'value_led',    0.5d,                 'after'),
+    (9,  'rebalance',  'value_led',    0.7d,                 'after'),
+    (10, 'next_10pct', 'value_led',    0.7d,                 'after')
+    as t(plan_id, scenario, plan, assumed_b, pick)
+)
+select s.scenario, s.plan, s.assumed_b, p.campaign_id,
+       case s.pick when 'before' then p.spend_before when 'pro_rata' then p.spend_before * 1.1 else p.spend_after end as spend_after
+from spec s join pp p using (plan_id);
 
 -- Oracle: maximize the sum of hidden-curve value subject to total spend = budget and 0.5 * s0 <= s <= 1.5 * s0.
 -- At the optimum every campaign not on a cap has the same marginal value lam. A log grid of 4,001 lam values per world
 -- brackets the budget; the plan interpolates linearly between the two bracketing allocations.
--- Grid points are joined by their integer index (gi): lam rises with gi, so total spend falls with gi.
+-- Grid points are ordered by their integer index (gi): lam rises with gi, so total spend falls with gi.
 -- The caps 0.5 and 1.5 are literals here and must equal the caps used for the scored plans.
 create or replace table truth_oracle
 comment 'Synthetic data only: the best plan under each hidden curve, same budget and caps as the scored plans.'
@@ -62,27 +85,32 @@ m as (
 rng as (select world, min(m_at_max) / 2 as lam_min, max(m_at_min) * 2 as lam_max from m group by world),
 grid as (select r.world, g.id as gi, exp(ln(r.lam_min) + (ln(r.lam_max) - ln(r.lam_min)) * g.id / 4000) as lam from rng r cross join range(4001) g),
 alloc as (
-  select g.world, g.gi, c.campaign_id,
+  select g.world, g.gi, g.lam, c.campaign_id,
     least(greatest(case c.curve when 'power' then c.s0 * pow(c.b * c.v0 / (g.lam * c.s0), 1 / (1 - c.b))
                                 else sqrt(c.v0 * (1 + c.kappa) * c.kappa * c.s0 / g.lam) - c.kappa * c.s0 end, 0.5 * c.s0), 1.5 * c.s0) as s
   from grid g join curves c using (world)
 ),
-totals as (select world, gi, sum(s) as t from alloc group by world, gi),
+totals as (select world, gi, any_value(lam) as lam, sum(s) as t from alloc group by world, gi),
 budget as (select world, scenario, sum(s0) * (1 + any_value(extra_pct)) as total from curves cross join scen group by world, scenario),
-bracket as (
-  select b.world, b.scenario, b.total, max(t.gi) filter (where t.t >= b.total) as gi_a, min(t.gi) filter (where t.t <= b.total) as gi_b
+-- One pass over totals picks both bracket points, their totals and their lam.
+br as (
+  select b.world, b.scenario, b.total,
+         max_by(t.t, t.gi) filter (where t.t >= b.total) as t_a, min_by(t.t, t.gi) filter (where t.t <= b.total) as t_b,
+         max_by(t.lam, t.gi) filter (where t.t >= b.total) as lam_a, min_by(t.lam, t.gi) filter (where t.t <= b.total) as lam_b
   from totals t join budget b using (world) group by all
 ),
-br as (
-  select k.*, ta.t as t_a, tb.t as t_b
-  from bracket k join totals ta on ta.world = k.world and ta.gi = k.gi_a join totals tb on tb.world = k.world and tb.gi = k.gi_b
-),
--- Each side is filtered to its bracket point before the two allocations are joined.
-pa as (select br.world, br.scenario, br.total, br.t_a, br.t_b, a.campaign_id, a.s from br join alloc a on a.world = br.world and a.gi = br.gi_a),
-pb as (select br.world, br.scenario, b.campaign_id, b.s from br join alloc b on b.world = br.world and b.gi = br.gi_b)
-select pa.world, pa.scenario, pa.campaign_id,
-       pa.s + case when pa.t_a = pa.t_b then 0 else (pa.t_a - pa.total) / (pa.t_a - pa.t_b) end * (pb.s - pa.s) as spend_after
-from pa join pb using (world, scenario, campaign_id);
+-- The two bracketing allocations, recomputed per campaign from their lam (the same expression as in alloc).
+pab as (
+  select br.world, br.scenario, br.total, br.t_a, br.t_b, c.campaign_id,
+    least(greatest(case c.curve when 'power' then c.s0 * pow(c.b * c.v0 / (br.lam_a * c.s0), 1 / (1 - c.b))
+                                else sqrt(c.v0 * (1 + c.kappa) * c.kappa * c.s0 / br.lam_a) - c.kappa * c.s0 end, 0.5 * c.s0), 1.5 * c.s0) as s_a,
+    least(greatest(case c.curve when 'power' then c.s0 * pow(c.b * c.v0 / (br.lam_b * c.s0), 1 / (1 - c.b))
+                                else sqrt(c.v0 * (1 + c.kappa) * c.kappa * c.s0 / br.lam_b) - c.kappa * c.s0 end, 0.5 * c.s0), 1.5 * c.s0) as s_b
+  from br join curves c using (world)
+)
+select world, scenario, campaign_id,
+       s_a + case when t_a = t_b then 0 else (t_a - total) / (t_a - t_b) end * (s_b - s_a) as spend_after
+from pab;
 
 create or replace table truth_scores
 comment 'Synthetic data only. Plans scored under planted hidden curves. share_of_attainable_gain = (plan - today) / (oracle - today).'

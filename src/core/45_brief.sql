@@ -35,27 +35,44 @@ k as (
            substr(case unit when 'value' then value_label else booked_label end, 2)) as u_cap
   from k0
 ),
-p5 as (select * from plan_budget(extra_budget, 0.5, max_scale, min_scale, optimize_on, extra_pct)),
-p3 as (select * from plan_budget(extra_budget, 0.3, max_scale, min_scale, optimize_on, extra_pct)),
-p7 as (select * from plan_budget(extra_budget, 0.7, max_scale, min_scale, optimize_on, extra_pct)),
-r5 as (select * from plan_budget(0, 0.5, max_scale, min_scale, optimize_on, NULL)),
--- Each plan is read once. Everything below works on one aggregated row, so no plan is computed twice.
+pp as (
+  select * from plan_budget_many(array(
+    named_struct('plan_id', 5, 'extra_budget', extra_budget, 'elasticity', cast(0.5 as double), 'max_scale', max_scale,
+                 'min_scale', min_scale, 'optimize_on', optimize_on, 'extra_pct', extra_pct),
+    named_struct('plan_id', 3, 'extra_budget', extra_budget, 'elasticity', cast(0.3 as double), 'max_scale', max_scale,
+                 'min_scale', min_scale, 'optimize_on', optimize_on, 'extra_pct', extra_pct),
+    named_struct('plan_id', 7, 'extra_budget', extra_budget, 'elasticity', cast(0.7 as double), 'max_scale', max_scale,
+                 'min_scale', min_scale, 'optimize_on', optimize_on, 'extra_pct', extra_pct),
+    named_struct('plan_id', 0, 'extra_budget', cast(0 as double), 'elasticity', cast(0.5 as double), 'max_scale', max_scale,
+                 'min_scale', min_scale, 'optimize_on', optimize_on, 'extra_pct', cast(null as double))))
+),
+-- One pass over the four plans: one row per campaign. pp is read once, so the plans are computed once.
 pl as (
-  select p5.campaign_id, p5.channel, p5.spend_before, p5.spend_after, p5.spend_change, p5.cap_status,
-         case k.unit when 'value' then p5.value_before else p5.booked_before end as y0,
-         case k.unit when 'value' then p5.value_after else p5.booked_after end as y5,
-         case k.unit when 'value' then p3.value_after else p3.booked_after end as y3,
-         case k.unit when 'value' then p7.value_after else p7.booked_after end as y7,
-         case k.unit when 'value' then r5.value_after else r5.booked_after end as yr,
-         case when p5.spend_change > 1 then 1 when p5.spend_change < -1 then -1 else 0 end as d5,
-         case when p3.spend_change > 1 then 1 when p3.spend_change < -1 then -1 else 0 end as d3,
-         case when p7.spend_change > 1 then 1 when p7.spend_change < -1 then -1 else 0 end as d7
-  from p5 join p3 using (campaign_id) join p7 using (campaign_id) join r5 using (campaign_id) cross join k
+  select pp.campaign_id, any_value(pp.channel) as channel,
+         max(pp.spend_before) filter (where plan_id = 5) as spend_before,
+         max(pp.spend_after) filter (where plan_id = 5) as spend_after,
+         max(pp.spend_change) filter (where plan_id = 5) as spend_change,
+         max(pp.cap_status) filter (where plan_id = 5) as cap_status,
+         max(case k.unit when 'value' then pp.value_before else pp.booked_before end) filter (where plan_id = 5) as y0,
+         max(case k.unit when 'value' then pp.value_after else pp.booked_after end) filter (where plan_id = 5) as y5,
+         max(case k.unit when 'value' then pp.value_after else pp.booked_after end) filter (where plan_id = 3) as y3,
+         max(case k.unit when 'value' then pp.value_after else pp.booked_after end) filter (where plan_id = 7) as y7,
+         max(case k.unit when 'value' then pp.value_after else pp.booked_after end) filter (where plan_id = 0) as yr,
+         max(case when pp.spend_change > 1 then 1 when pp.spend_change < -1 then -1 else 0 end) filter (where plan_id = 5) as d5,
+         max(case when pp.spend_change > 1 then 1 when pp.spend_change < -1 then -1 else 0 end) filter (where plan_id = 3) as d3,
+         max(case when pp.spend_change > 1 then 1 when pp.spend_change < -1 then -1 else 0 end) filter (where plan_id = 7) as d7
+  from pp cross join k
+  group by pp.campaign_id
 ),
 a as (
-  select sum(spend_before) as sb, sum(spend_after) as sa, sum(y0) as y_today, sum(y5) as y5s, sum(y3) as y3s, sum(y7) as y7s, sum(yr) as yrs,
+  -- Plan columns have at most 2 decimals; decimal sums are exact and do not depend on summation order.
+  select cast(sum(cast(spend_before as decimal(38, 2))) as double) as sb, cast(sum(cast(spend_after as decimal(38, 2))) as double) as sa,
+         cast(sum(cast(y0 as decimal(38, 1))) as double) as y_today, cast(sum(cast(y5 as decimal(38, 1))) as double) as y5s,
+         cast(sum(cast(y3 as decimal(38, 1))) as double) as y3s, cast(sum(cast(y7 as decimal(38, 1))) as double) as y7s,
+         cast(sum(cast(yr as decimal(38, 1))) as double) as yrs,
          count(*) as n_plan, count_if(cap_status = 'at_max') as n_max, count_if(cap_status = 'at_min') as n_min,
-         sum(spend_before) filter (where cap_status <> 'inside') / sum(spend_before) as pinned_share,
+         cast(sum(cast(spend_before as decimal(38, 2))) filter (where cap_status <> 'inside') as double)
+           / cast(sum(cast(spend_before as decimal(38, 2))) as double) as pinned_share,
          count_if(greatest(d3, d5, d7) <> least(d3, d5, d7)) as n_flip,
          collect_list(named_struct('campaign_id', campaign_id, 'channel', channel, 'spend_before', spend_before, 'spend_after', spend_after,
                                    'spend_change', spend_change, 'cap_status', cap_status, 'y0', y0)) as camps
@@ -88,7 +105,7 @@ m as (
          round(fin.a.y5s - fin.a.yrs, 0) as ge, round(fin.a.yrs - fin.a.y_today, 0) as gr,
          size(fin.a.raises) as n_grp,
          concat_ws(', ', array_sort(fin.a.grp_ids)) as names,
-         aggregate(fin.a.raises, cast(0 as double), (acc, x) -> acc + x.spend_change) / k.period_days as extra_per_day,
+         cast(aggregate(fin.a.raises, cast(0 as decimal(38, 2)), (acc, x) -> acc + cast(x.spend_change as decimal(38, 2))) as double) / k.period_days as extra_per_day,
          aggregate(fin.a.raises, cast(0 as double), (acc, x) -> acc + x.y0 * (pow(x.spend_after / x.spend_before, 0.3) - 1)) / k.period_days as lift,
          aggregate(fin.a.raises, cast(0 as double), (acc, x) -> acc + x.y0) / k.period_days as base_per_day
   from fin cross join k
@@ -127,8 +144,8 @@ rows as (
     -- Largest moves: channels (largest absolute change first), raises, cuts
     transform(
       array_sort(transform(channels, ch -> named_struct('channel', ch,
-                   'chg', aggregate(filter(camps, x -> x.channel = ch), cast(0 as double), (acc, x) -> acc + x.spend_change),
-                   'sb', aggregate(filter(camps, x -> x.channel = ch), cast(0 as double), (acc, x) -> acc + x.spend_before))),
+                   'chg', cast(aggregate(filter(camps, x -> x.channel = ch), cast(0 as decimal(38, 2)), (acc, x) -> acc + cast(x.spend_change as decimal(38, 2))) as double),
+                   'sb', cast(aggregate(filter(camps, x -> x.channel = ch), cast(0 as decimal(38, 2)), (acc, x) -> acc + cast(x.spend_before as decimal(38, 2))) as double))),
                  (l, r) -> case when abs(l.chg) > abs(r.chg) then -1 when abs(l.chg) < abs(r.chg) then 1 else 0 end),
       (c, i) -> named_struct('o1', 3, 'o2', i, 'section', 'Largest moves', 'label', 'channel',
         'text', concat(c.channel, ': ', case when c.chg < 0 then '-' else '+' end, '$', format_number(abs(c.chg), 0),

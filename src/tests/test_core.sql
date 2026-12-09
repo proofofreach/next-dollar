@@ -145,3 +145,19 @@ select case when count_if(text rlike '(?i)\\b(real|true)\\b') > 0
             then raise_error(concat('C14 brief text uses real or true: ', max(text) filter (where text rlike '(?i)\\b(real|true)\\b')))
             else concat('C14 pass: ', count(*), ' brief rows, none says real or true') end as c14_brief_wording
 from budget_brief(extra_pct => 0.10);
+
+-- C16. The stored scenarios (one batched budget_summary_many call) equal the live per-call function, column for column.
+select case when n_diff <> 0 then raise_error(concat('C16 scenario_summary differs from budget_summary in ', n_diff, ' rows'))
+            else 'C16 pass: scenario_summary rows (rebalance b 0.3 primary, next_10pct b 0.5 platform, next_10pct b 0.7 primary) = budget_summary' end as c16_batch
+from (
+  select count(*) as n_diff from (
+    (select * except (scenario, elasticity) from scenario_summary
+     where (scenario = 'rebalance' and elasticity = 0.3 and optimize_on = (select primary_outcome from run_settings))
+        or (scenario = 'next_10pct' and elasticity = 0.5 and optimize_on = 'platform')
+        or (scenario = 'next_10pct' and elasticity = 0.7 and optimize_on = (select primary_outcome from run_settings)))
+    except all
+    (select * from budget_summary(elasticity => 0.3)
+     union all select * from budget_summary(elasticity => 0.5, optimize_on => 'platform', extra_pct => 0.10)
+     union all select * from budget_summary(elasticity => 0.7, extra_pct => 0.10))
+  )
+);
