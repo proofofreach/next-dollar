@@ -2,18 +2,20 @@
 -- Each row compares a table value with the literal the docs quote. If a doc number changes, change it here too.
 -- Tolerances: counts 2; shares 0.005; dollars per conversion 0.01; percent losses 0.05 points;
 -- dollar amounts quoted in $K: 500.
+-- Double-brace placeholders are job parameters; each becomes a SQL string literal. Tables are named relative to the schema set here.
+use identifier({{catalog}} || '.' || {{schema}});
 
-with e as (select * from {{catalog}}.{{schema}}.campaign_economics),
+with e as (select * from campaign_economics),
 r as (select * from e where reliable),
-sw as (select * from {{catalog}}.{{schema}}.attribution_swing),
-rc as (select * from {{catalog}}.{{schema}}.response_curves),
-ss as (select * from {{catalog}}.{{schema}}.scenario_summary),
-p10 as (select * from {{catalog}}.{{schema}}.plan_budget(extra_pct => 0.10)),
+sw as (select * from attribution_swing),
+rc as (select * from response_curves),
+ss as (select * from scenario_summary),
+p10 as (select * from plan_budget(extra_pct => 0.10)),
 claims as (
   select 'campaigns' as claim, cast((select count(*) from e) as double) as measured, cast(675 as double) as quoted, cast(0 as double) as tol
   union all select 'reliable campaigns', (select count(*) from r), 487, 0
   union all select 'campaigns too small to plan on', (select count(*) from e where not reliable), 188, 0
-  union all select 'days with spend', (select period_days from {{catalog}}.{{schema}}.run_settings), 31, 0
+  union all select 'days with spend', (select period_days from run_settings), 31, 0
   union all select 'C008 platform CPA', (select cpa_platform from e where campaign_id = 'C008'), 3.09, 0.01
   union all select 'C008 booked CPA', (select cpa_booked from e where campaign_id = 'C008'), 12.31, 0.01
   union all select 'spend, all campaigns ($)', (select sum(spend) from e), 1000000, 2
@@ -21,7 +23,7 @@ claims as (
   union all select 'platform (post-click) conversions', (select sum(platform_conversions) from e), 435810, 2
   union all select 'booked (credited) conversions', (select sum(booked_conversions) from e), 236331, 2
   union all select 'booked share, all', (select sum(booked_conversions) / sum(platform_conversions) from e), 0.54, 0.005
-  union all select 'booked conversions today, reliable (budget_summary)', (select booked_before from {{catalog}}.{{schema}}.budget_summary()), 233130, 2
+  union all select 'booked conversions today, reliable (budget_summary)', (select booked_before from budget_summary()), 233130, 2
   union all select 'average booked CPA, reliable', (select sum(spend) / sum(booked_conversions) from r), 4.04, 0.01
   union all select 'booked share p10, all 675', (select percentile_cont(0.1) within group (order by booked_share) from e), 0.25, 0.005
   union all select 'booked share p90, all 675', (select percentile_cont(0.9) within group (order by booked_share) from e), 0.77, 0.005
@@ -41,7 +43,7 @@ claims as (
   union all select 'next 10%, campaigns on a cap', (select count_if(cap_status <> 'inside') from p10), 385, 0
   union all select 'next 10%, campaigns at 150%', (select count_if(cap_status = 'at_max') from p10), 302, 0
   union all select 'next 10%, campaigns at 50%', (select count_if(cap_status = 'at_min') from p10), 83, 0
-  union all select 'budget_summary(-150000) booked_after', (select booked_after from {{catalog}}.{{schema}}.budget_summary(-150000)), 258479, 2
+  union all select 'budget_summary(-150000) booked_after', (select booked_after from budget_summary(-150000)), 258479, 2
   union all select 'next 10% b=0.5, booked-led total', (select reference_after from ss where scenario = 'next_10pct' and optimize_on = 'platform' and elasticity = 0.5), 273894, 2
   union all select 'next 10% b=0.5, platform-led total', (select booked_after from ss where scenario = 'next_10pct' and optimize_on = 'platform' and elasticity = 0.5), 271877, 2
   union all select 'next 10% b=0.5, platform-led loss', (select loss_vs_reference_plan from ss where scenario = 'next_10pct' and optimize_on = 'platform' and elasticity = 0.5), 2017, 2

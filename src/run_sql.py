@@ -1,6 +1,6 @@
 # Databricks notebook source
 # MAGIC %md
-# MAGIC Runs the project's SQL files for one stage, replacing `{{name}}` with the value of every widget (catalog, schema, primary_outcome, maturity_days and the labels).
+# MAGIC Runs the project's SQL files for one stage on any Spark compute, replacing each `{{name}}` placeholder with the widget's value as a SQL string literal (as a SQL file task does).
 # MAGIC Stages: `demo` (synthetic sample), `criteo` (case study; needs the raw file in the `raw` volume), `core` (model, metric view, planning functions, brief, scenarios, curve fit), `test`.
 
 # COMMAND ----------
@@ -35,8 +35,8 @@ STAGES = {
 def statements(path):
     """Split on lines that end with ';' (no statement in this project has an inner line ending in ';')."""
     text = open(path).read()
-    for k, v in PARAMS.items():
-        text = text.replace("{{" + k + "}}", v)
+    for k, v in PARAMS.items():  # same rule as a SQL file task: each placeholder becomes a string literal
+        text = text.replace("{{" + k + "}}", "'" + v.replace("\\", "\\\\").replace("'", "\\'") + "'")
     buf = []
     for line in text.splitlines():
         if line.strip().startswith("--"):

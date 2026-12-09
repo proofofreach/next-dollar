@@ -7,8 +7,10 @@
 -- bracketing allocations. Both are feasible, so the result is feasible and spends exactly the budget.
 -- b is an assumption passed by the caller, not an estimate. Covers reliable campaigns (>= 30 booked conversions)
 -- over the mature window in run_settings.
+-- Double-brace placeholders are job parameters; each becomes a SQL string literal. Tables are named relative to the schema set here.
+use identifier({{catalog}} || '.' || {{schema}});
 
-create or replace function {{catalog}}.{{schema}}.plan_budget(
+create or replace function plan_budget(
   extra_budget DOUBLE DEFAULT 0     COMMENT 'Dollars to add (positive) or remove (negative) on top of current spend of the reliable campaigns. 0 = rebalance the current budget.',
   elasticity   DOUBLE DEFAULT 0.5   COMMENT 'Diminishing-returns exponent b, between 0.1 and 0.9. 0.5 is the central case; 0.3 is pessimistic, 0.7 optimistic. NULL = 0.5.',
   max_scale    DOUBLE DEFAULT 1.5   COMMENT 'Largest allowed spend as a multiple of current spend. 1.5 = at most +50%. NULL = 1.5.',
@@ -23,7 +25,7 @@ returns table (
 )
 comment 'Budget plan per campaign under one assumed curve for every campaign. With one b for all campaigns this ranks campaigns by average outcome per dollar; the caps decide how far money moves.'
 return
-with st as (select primary_outcome from {{catalog}}.{{schema}}.run_settings),
+with st as (select primary_outcome from run_settings),
 params as (
   select
     case when coalesce(elasticity, 0.5) < 0.1 or coalesce(elasticity, 0.5) > 0.9 then raise_error('elasticity must be between 0.1 and 0.9')
@@ -40,14 +42,14 @@ params as (
 ),
 p0 as (
   select p.*,
-         case when p.obj = 'value' and coalesce((select sum(booked_value) from {{catalog}}.{{schema}}.campaign_economics where reliable), 0) <= 0
+         case when p.obj = 'value' and coalesce((select sum(booked_value) from campaign_economics where reliable), 0) <= 0
               then raise_error("no booked value in the input; use optimize_on => 'booked'") end as value_ok
   from params p
 ),
 c as (
   select g.campaign_id, g.channel, g.spend as s0, g.booked_conversions as cr0, coalesce(g.booked_value, 0) as v0,
          case p.obj when 'platform' then g.platform_conversions when 'value' then g.booked_value else g.booked_conversions end as c0
-  from {{catalog}}.{{schema}}.campaign_economics g cross join p0 p
+  from campaign_economics g cross join p0 p
   where g.reliable and p.value_ok is null
 ),
 budget as (
@@ -118,7 +120,7 @@ select c.campaign_id, c.channel,
 from c join plan pl using (campaign_id) cross join params p;
 
 
-create or replace function {{catalog}}.{{schema}}.budget_summary(
+create or replace function budget_summary(
   extra_budget DOUBLE DEFAULT 0      COMMENT 'Dollars to add (positive) or remove (negative) on top of current spend of the reliable campaigns.',
   elasticity   DOUBLE DEFAULT 0.5    COMMENT 'Diminishing-returns exponent b, between 0.1 and 0.9. 0.5 is the central case. NULL = 0.5.',
   max_scale    DOUBLE DEFAULT 1.5    COMMENT 'Largest allowed spend as a multiple of current spend. NULL = 1.5.',
@@ -139,7 +141,7 @@ returns table (
 )
 comment "One-row answer to 'what happens if we add or cut X?'. gain_from_rebalancing and gain_from_extra_budget both use this plan's own rule, so they add up to gain_total. To judge a platform-led plan, read loss_vs_reference_plan (total shortfall against the same budget planned on the score unit), loss_pct_of_reference and share_of_gain_kept. loss_at_current_budget shows how much of the shortfall exists before any new money. Never divide a loss by gain_from_extra_budget."
 return
-with st as (select primary_outcome from {{catalog}}.{{schema}}.run_settings),
+with st as (select primary_outcome from run_settings),
 sc as (
   select case when lower(coalesce(score_on, 'primary')) = 'primary' then st.primary_outcome
               when lower(score_on) in ('booked', 'credited') then 'booked'
@@ -152,10 +154,10 @@ sc as (
               else raise_error('optimize_on must be booked, value or platform') end as obj
   from st
 ),
-this     as (select * from {{catalog}}.{{schema}}.plan_budget(extra_budget, elasticity, max_scale, min_scale, optimize_on, extra_pct)),
-this_reb as (select * from {{catalog}}.{{schema}}.plan_budget(0, elasticity, max_scale, min_scale, optimize_on, NULL)),
-ref      as (select * from {{catalog}}.{{schema}}.plan_budget(extra_budget, elasticity, max_scale, min_scale, coalesce(score_on, 'primary'), extra_pct)),
-ref_reb  as (select * from {{catalog}}.{{schema}}.plan_budget(0, elasticity, max_scale, min_scale, coalesce(score_on, 'primary'), NULL)),
+this     as (select * from plan_budget(extra_budget, elasticity, max_scale, min_scale, optimize_on, extra_pct)),
+this_reb as (select * from plan_budget(0, elasticity, max_scale, min_scale, optimize_on, NULL)),
+ref      as (select * from plan_budget(extra_budget, elasticity, max_scale, min_scale, coalesce(score_on, 'primary'), extra_pct)),
+ref_reb  as (select * from plan_budget(0, elasticity, max_scale, min_scale, coalesce(score_on, 'primary'), NULL)),
 t  as (select sum(spend_before) sb, sum(spend_after) sa, sum(booked_before) b0, sum(booked_after) b1, sum(value_before) v0, sum(value_after) v1,
               sum(greatest(spend_before - spend_after, 0)) moved, count_if(spend_change > 1) up, count_if(spend_change < -1) down,
               count_if(cap_status = 'at_max') at_max, count_if(cap_status = 'at_min') at_min from this),

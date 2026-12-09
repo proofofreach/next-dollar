@@ -1,13 +1,15 @@
 -- Reconciliation metric view: platform-reported vs booked conversions as governed measures,
 -- so the dashboard, Genie and SQL users all get the same definitions at any grain.
 -- It covers the mature window only (campaign_daily.mature), like campaign_economics and the plans.
+-- Double-brace placeholders are job parameters; each becomes a SQL string literal. Tables are named relative to the schema set here.
+use identifier({{catalog}} || '.' || {{schema}});
 
-create or replace view {{catalog}}.{{schema}}.reconciliation_metrics
+create or replace view reconciliation_metrics
 with metrics
 language yaml
 as $$
   version: 1.1
-  source: {{catalog}}.{{schema}}.campaign_daily
+  source: campaign_daily
   filter: mature
   comment: "Platform-reported vs booked conversions and booked value, mature window only (the newest maturity_days days in run_settings are left out). Platform = what the ad platform claims; Booked = what the advertiser's books credit. Booked is the advertiser's attribution, not proven incrementality."
   dimensions:

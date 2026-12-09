@@ -5,14 +5,16 @@
 -- the hidden curve. The oracle knows every hidden curve and solves the same problem (same budget, same caps).
 -- share_of_attainable_gain = (plan - today) / (oracle - today), all under the hidden curve.
 -- Limit: the stress worlds change the hidden curve only. The daily data is not regenerated, because the planner reads only totals.
+-- Double-brace placeholders are job parameters; each becomes a SQL string literal. Tables are named relative to the schema set here.
+use identifier({{catalog}} || '.' || {{schema}});
 
-create or replace table {{catalog}}.{{schema}}.sample_truth_curves
+create or replace table sample_truth_curves
 comment 'Synthetic data only: planted hidden response curves per world and reliable campaign. power: v0 * (s / s0)^b. hill: v0 * (1 + kappa) * s / (kappa * s0 + s). Every curve passes through (s0, v0).'
 as
 with base as (
   select e.campaign_id, e.spend as s0, e.booked_value as v0, g.true_b, g.u7
-  from {{catalog}}.{{schema}}.campaign_economics e
-  join {{catalog}}.{{schema}}.sample_ground_truth g using (campaign_id)
+  from campaign_economics e
+  join sample_ground_truth g using (campaign_id)
   where e.reliable
 ),
 ranked as (select *, percent_rank() over (order by v0 / s0 desc) as eff_rank from base)
@@ -24,32 +26,32 @@ select 'hill_random', campaign_id, s0, v0, 'hill', cast(null as double), (0.2 + 
 union all
 select 'hill_saturated_winners', campaign_id, s0, v0, 'hill', cast(null as double), (0.1 + 0.75 * eff_rank) / (1 - (0.1 + 0.75 * eff_rank)) from ranked;
 
-create or replace table {{catalog}}.{{schema}}.truth_plans
+create or replace table truth_plans
 comment 'Synthetic data only: the plans that truth scoring scores, per scenario (rebalance, next_10pct), default caps 50-150%. today and pro_rata are baselines; the others come from plan_budget.'
 as
-select 'rebalance' as scenario, 'today' as plan, cast(null as double) as assumed_b, campaign_id, spend_before as spend_after from {{catalog}}.{{schema}}.plan_budget(0, 0.5, 1.5, 0.5, 'value')
-union all select 'next_10pct', 'today', null, campaign_id, spend_before from {{catalog}}.{{schema}}.plan_budget(0, 0.5, 1.5, 0.5, 'value')
-union all select 'next_10pct', 'pro_rata', null, campaign_id, spend_before * 1.1 from {{catalog}}.{{schema}}.plan_budget(0, 0.5, 1.5, 0.5, 'value')
-union all select 'rebalance', 'platform_led', 0.5, campaign_id, spend_after from {{catalog}}.{{schema}}.plan_budget(0, 0.5, 1.5, 0.5, 'platform')
-union all select 'next_10pct', 'platform_led', 0.5, campaign_id, spend_after from {{catalog}}.{{schema}}.plan_budget(0, 0.5, 1.5, 0.5, 'platform', 0.10)
-union all select 'rebalance', 'booked_led', 0.5, campaign_id, spend_after from {{catalog}}.{{schema}}.plan_budget(0, 0.5, 1.5, 0.5, 'booked')
-union all select 'next_10pct', 'booked_led', 0.5, campaign_id, spend_after from {{catalog}}.{{schema}}.plan_budget(0, 0.5, 1.5, 0.5, 'booked', 0.10)
-union all select 'rebalance', 'value_led', 0.3, campaign_id, spend_after from {{catalog}}.{{schema}}.plan_budget(0, 0.3, 1.5, 0.5, 'value')
-union all select 'next_10pct', 'value_led', 0.3, campaign_id, spend_after from {{catalog}}.{{schema}}.plan_budget(0, 0.3, 1.5, 0.5, 'value', 0.10)
-union all select 'rebalance', 'value_led', 0.5, campaign_id, spend_after from {{catalog}}.{{schema}}.plan_budget(0, 0.5, 1.5, 0.5, 'value')
-union all select 'next_10pct', 'value_led', 0.5, campaign_id, spend_after from {{catalog}}.{{schema}}.plan_budget(0, 0.5, 1.5, 0.5, 'value', 0.10)
-union all select 'rebalance', 'value_led', 0.7, campaign_id, spend_after from {{catalog}}.{{schema}}.plan_budget(0, 0.7, 1.5, 0.5, 'value')
-union all select 'next_10pct', 'value_led', 0.7, campaign_id, spend_after from {{catalog}}.{{schema}}.plan_budget(0, 0.7, 1.5, 0.5, 'value', 0.10);
+select 'rebalance' as scenario, 'today' as plan, cast(null as double) as assumed_b, campaign_id, spend_before as spend_after from plan_budget(0, 0.5, 1.5, 0.5, 'value')
+union all select 'next_10pct', 'today', null, campaign_id, spend_before from plan_budget(0, 0.5, 1.5, 0.5, 'value')
+union all select 'next_10pct', 'pro_rata', null, campaign_id, spend_before * 1.1 from plan_budget(0, 0.5, 1.5, 0.5, 'value')
+union all select 'rebalance', 'platform_led', 0.5, campaign_id, spend_after from plan_budget(0, 0.5, 1.5, 0.5, 'platform')
+union all select 'next_10pct', 'platform_led', 0.5, campaign_id, spend_after from plan_budget(0, 0.5, 1.5, 0.5, 'platform', 0.10)
+union all select 'rebalance', 'booked_led', 0.5, campaign_id, spend_after from plan_budget(0, 0.5, 1.5, 0.5, 'booked')
+union all select 'next_10pct', 'booked_led', 0.5, campaign_id, spend_after from plan_budget(0, 0.5, 1.5, 0.5, 'booked', 0.10)
+union all select 'rebalance', 'value_led', 0.3, campaign_id, spend_after from plan_budget(0, 0.3, 1.5, 0.5, 'value')
+union all select 'next_10pct', 'value_led', 0.3, campaign_id, spend_after from plan_budget(0, 0.3, 1.5, 0.5, 'value', 0.10)
+union all select 'rebalance', 'value_led', 0.5, campaign_id, spend_after from plan_budget(0, 0.5, 1.5, 0.5, 'value')
+union all select 'next_10pct', 'value_led', 0.5, campaign_id, spend_after from plan_budget(0, 0.5, 1.5, 0.5, 'value', 0.10)
+union all select 'rebalance', 'value_led', 0.7, campaign_id, spend_after from plan_budget(0, 0.7, 1.5, 0.5, 'value')
+union all select 'next_10pct', 'value_led', 0.7, campaign_id, spend_after from plan_budget(0, 0.7, 1.5, 0.5, 'value', 0.10);
 
 -- Oracle: maximize the sum of hidden-curve value subject to total spend = budget and 0.5 * s0 <= s <= 1.5 * s0.
 -- At the optimum every campaign not on a cap has the same marginal value lam. A log grid of 4,001 lam values per world
 -- brackets the budget; the plan interpolates linearly between the two bracketing allocations.
 -- Grid points are joined by their integer index (gi): lam rises with gi, so total spend falls with gi.
 -- The caps 0.5 and 1.5 are literals here and must equal the caps used for the scored plans.
-create or replace table {{catalog}}.{{schema}}.truth_oracle
+create or replace table truth_oracle
 comment 'Synthetic data only: the best plan under each hidden curve, same budget and caps as the scored plans.'
 as
-with curves as (select * from {{catalog}}.{{schema}}.sample_truth_curves),
+with curves as (select * from sample_truth_curves),
 scen as (select 'rebalance' as scenario, 0.0 as extra_pct union all select 'next_10pct', 0.1),
 m as (
   select *,
@@ -82,21 +84,21 @@ select pa.world, pa.scenario, pa.campaign_id,
        pa.s + case when pa.t_a = pa.t_b then 0 else (pa.t_a - pa.total) / (pa.t_a - pa.t_b) end * (pb.s - pa.s) as spend_after
 from pa join pb using (world, scenario, campaign_id);
 
-create or replace table {{catalog}}.{{schema}}.truth_scores
+create or replace table truth_scores
 comment 'Synthetic data only. Plans scored under planted hidden curves. share_of_attainable_gain = (plan - today) / (oracle - today).'
 as
-with c as (select * from {{catalog}}.{{schema}}.sample_truth_curves),
+with c as (select * from sample_truth_curves),
 scored as (
   select c.world, p.scenario, p.plan, p.assumed_b,
          sum(case c.curve when 'power' then c.v0 * pow(p.spend_after / c.s0, c.b)
                           else c.v0 * (1 + c.kappa) * p.spend_after / (c.kappa * c.s0 + p.spend_after) end) as outcome
-  from c join {{catalog}}.{{schema}}.truth_plans p using (campaign_id)
+  from c join truth_plans p using (campaign_id)
   group by all
   union all
   select c.world, o.scenario, 'oracle', cast(null as double),
          sum(case c.curve when 'power' then c.v0 * pow(o.spend_after / c.s0, c.b)
                           else c.v0 * (1 + c.kappa) * o.spend_after / (c.kappa * c.s0 + o.spend_after) end)
-  from c join {{catalog}}.{{schema}}.truth_oracle o on o.world = c.world and o.campaign_id = c.campaign_id
+  from c join truth_oracle o on o.world = c.world and o.campaign_id = c.campaign_id
   group by all
 ),
 ref as (

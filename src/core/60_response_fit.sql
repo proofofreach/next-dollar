@@ -4,13 +4,15 @@
 -- Caution: a naive fit is only valid when daily spend moves for reasons unrelated to demand (budget tests, pacing
 -- caps). On real data spend rises on high-demand days, so b comes out too high. Treat fitted b as a check on the
 -- assumed range, not as truth. The planner still takes b as an argument.
+-- Double-brace placeholders are job parameters; each becomes a SQL string literal. Tables are named relative to the schema set here.
+use identifier({{catalog}} || '.' || {{schema}});
 
-create or replace table {{catalog}}.{{schema}}.response_curves
+create or replace table response_curves
 comment 'Per-campaign response exponent b fitted from daily data, with an approximate 95% interval. status = fitted when the fit is usable, otherwise why not. Use as a check on the assumed b, not as truth: spend that follows demand biases b upward.'
 as
 with d as (
   select campaign_id, ln(spend) as x, ln(platform_conversions) as y
-  from {{catalog}}.{{schema}}.campaign_daily
+  from campaign_daily
   where spend > 0 and platform_conversions > 0
 ),
 f as (
@@ -34,5 +36,5 @@ select e.campaign_id, e.n_days, round(e.b, 3) as b, round(e.se, 3) as se,
             when e.b <= 0 or e.b >= 1.2 then 'implausible slope'
             else 'fitted' end as status
 from e
-join {{catalog}}.{{schema}}.campaign_economics c using (campaign_id)
+join campaign_economics c using (campaign_id)
 where c.reliable;

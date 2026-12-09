@@ -10,8 +10,10 @@
 -- Planted per campaign: channel, daily base spend, cost per lead at base spend, response exponent (true_b),
 -- lead-to-SAO rate (true_booked_share), pipeline per SAO (true_value_per_booked) and u7 (used by a truth-scoring world).
 -- Daily spend varies around its base by random budget tests (unrelated to demand), which is what makes b recoverable.
+-- Double-brace placeholders are job parameters; each becomes a SQL string literal. Tables are named relative to the schema set here.
+use identifier({{catalog}} || '.' || {{schema}});
 
-create or replace table {{catalog}}.{{schema}}.sample_ground_truth
+create or replace table sample_ground_truth
 comment 'Synthetic data only: the parameters planted per campaign. Used by tests and truth scoring, never by the analysis.'
 as
 with ch as (
@@ -32,21 +34,21 @@ select concat(ch.prefix, '-', lpad(cast(floor(r.id / 5) + 1 as string), 2, '0'))
        (abs(xxhash64(r.id, 'u7')) % 1000000) / 1e6 as u7
 from range(80) r join ch on ch.channel_idx = r.id % 5;
 
-create or replace table {{catalog}}.{{schema}}.input_spend
+create or replace table input_spend
 comment 'Input contract: spend per campaign per day. Synthetic B2B sample.'
 as
 select g.campaign_id, g.channel,
        date_add(date'2026-04-01', cast(d.id as int)) as date,
        round(g.base_daily_spend * exp(0.35 * sqrt(-2 * ln(greatest((abs(xxhash64(g.campaign_id, d.id, 's1')) % 1000000) / 1e6, 1e-6)))
              * cos(2 * pi() * (abs(xxhash64(g.campaign_id, d.id, 's2')) % 1000000) / 1e6)), 2) as spend
-from {{catalog}}.{{schema}}.sample_ground_truth g cross join range(180) d;
+from sample_ground_truth g cross join range(180) d;
 
-create or replace table {{catalog}}.{{schema}}.input_platform_conversions
+create or replace table input_platform_conversions
 comment 'Input contract: leads the ad platforms report, per campaign per day. Synthetic B2B sample; counts are fractional.'
 as
 with s as (
   select s.campaign_id, s.date, s.spend, g.base_daily_spend, g.platform_cpa_at_base, g.true_b
-  from {{catalog}}.{{schema}}.input_spend s join {{catalog}}.{{schema}}.sample_ground_truth g using (campaign_id)
+  from input_spend s join sample_ground_truth g using (campaign_id)
 )
 select s.campaign_id, s.date,
        round((s.base_daily_spend / s.platform_cpa_at_base) * pow(s.spend / s.base_daily_spend, s.true_b)
@@ -55,15 +57,15 @@ select s.campaign_id, s.date,
        cast(null as double) as value
 from s;
 
-create or replace table {{catalog}}.{{schema}}.input_booked_conversions
+create or replace table input_booked_conversions
 comment 'Input contract: sales-accepted opportunities (conversions) and their pipeline dollars (value), dated by the lead day. Opportunities arrive up to 45 days after the lead, so the newest days are incomplete. Synthetic B2B sample.'
 as
 with b as (
   select p.campaign_id, p.date, g.true_value_per_booked,
          round(p.conversions * g.true_booked_share * (0.8 + 0.4 * (abs(xxhash64(p.campaign_id, p.date, 'b1')) % 1000000) / 1e6)
                * least(1.0, (179 - datediff(p.date, date'2026-04-01')) / 45.0), 4) as conversions
-  from {{catalog}}.{{schema}}.input_platform_conversions p
-  join {{catalog}}.{{schema}}.sample_ground_truth g using (campaign_id)
+  from input_platform_conversions p
+  join sample_ground_truth g using (campaign_id)
 )
 select b.campaign_id, b.date, b.conversions,
        round(b.conversions * b.true_value_per_booked * (0.7 + 0.6 * (abs(xxhash64(b.campaign_id, b.date, 'v1')) % 1000000) / 1e6), 2) as value

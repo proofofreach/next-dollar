@@ -2,8 +2,10 @@
 -- Plans at b = 0.5 and reports the range at b = 0.3 and 0.7. Elasticity is not an argument.
 -- The score unit is the resolved optimize_on (booked or value). Labels come from run_settings.
 -- Days-to-detect is rough: 15.68 = 2 x (1.96 + 0.84)^2 (5% two-sided, 80% power), independent days assumed.
+-- Double-brace placeholders are job parameters; each becomes a SQL string literal. Tables are named relative to the schema set here.
+use identifier({{catalog}} || '.' || {{schema}});
 
-create or replace function {{catalog}}.{{schema}}.budget_brief(
+create or replace function budget_brief(
   extra_budget DOUBLE DEFAULT 0     COMMENT 'Dollars to add (positive) or remove (negative). 0 = rebalance the current budget.',
   max_scale    DOUBLE DEFAULT 1.5   COMMENT 'Largest allowed spend as a multiple of current spend. NULL = 1.5.',
   min_scale    DOUBLE DEFAULT 0.5   COMMENT 'Smallest allowed spend as a multiple of current spend. NULL = 0.5.',
@@ -14,7 +16,7 @@ create or replace function {{catalog}}.{{schema}}.budget_brief(
 returns table (seq INT, section STRING, label STRING, text STRING, value DOUBLE, low DOUBLE, high DOUBLE)
 comment 'Decision brief for a budget change: the decision, the expected gain with its range over b = 0.3 to 0.7, the largest moves, the campaigns pinned by caps, the caveats and a holdout test with rough days to detect. Read the text rows in seq order.'
 return
-with st as (select * from {{catalog}}.{{schema}}.run_settings),
+with st as (select * from run_settings),
 k0 as (
   select st.*,
     case when lower(coalesce(optimize_on, 'primary')) = 'primary' then st.primary_outcome
@@ -23,7 +25,7 @@ k0 as (
          else raise_error('budget_brief plans on booked or value; optimize_on must be booked or value') end as unit,
     case when coalesce(top_n, 5) between 1 and 10 then coalesce(top_n, 5) else raise_error('top_n must be between 1 and 10') end as n_top,
     coalesce(min_scale, 0.5) as lo, coalesce(max_scale, 1.5) as hi,
-    (select count(*) from {{catalog}}.{{schema}}.campaign_economics) as n_all
+    (select count(*) from campaign_economics) as n_all
   from st
 ),
 k as (
@@ -33,10 +35,10 @@ k as (
            substr(case unit when 'value' then value_label else booked_label end, 2)) as u_cap
   from k0
 ),
-p5 as (select * from {{catalog}}.{{schema}}.plan_budget(extra_budget, 0.5, max_scale, min_scale, optimize_on, extra_pct)),
-p3 as (select * from {{catalog}}.{{schema}}.plan_budget(extra_budget, 0.3, max_scale, min_scale, optimize_on, extra_pct)),
-p7 as (select * from {{catalog}}.{{schema}}.plan_budget(extra_budget, 0.7, max_scale, min_scale, optimize_on, extra_pct)),
-r5 as (select * from {{catalog}}.{{schema}}.plan_budget(0, 0.5, max_scale, min_scale, optimize_on, NULL)),
+p5 as (select * from plan_budget(extra_budget, 0.5, max_scale, min_scale, optimize_on, extra_pct)),
+p3 as (select * from plan_budget(extra_budget, 0.3, max_scale, min_scale, optimize_on, extra_pct)),
+p7 as (select * from plan_budget(extra_budget, 0.7, max_scale, min_scale, optimize_on, extra_pct)),
+r5 as (select * from plan_budget(0, 0.5, max_scale, min_scale, optimize_on, NULL)),
 -- Each plan is read once. Everything below works on one aggregated row, so no plan is computed twice.
 pl as (
   select p5.campaign_id, p5.channel, p5.spend_before, p5.spend_after, p5.spend_change, p5.cap_status,
@@ -75,7 +77,7 @@ a3 as (select a2.*, transform(raises, x -> x.campaign_id) as grp_ids from a2),
 dd as (
   select d.date, sum(case k.unit when 'value' then d.booked_value else d.booked_conversions end) as y, any_value(struct(a3.*)) as a
   from a3 cross join k
-  left join {{catalog}}.{{schema}}.campaign_daily d on d.mature and d.date <= k.mature_through and array_contains(a3.grp_ids, d.campaign_id)
+  left join campaign_daily d on d.mature and d.date <= k.mature_through and array_contains(a3.grp_ids, d.campaign_id)
   group by d.date
 ),
 fin as (select any_value(a) as a, stddev_samp(y) as s from dd),
