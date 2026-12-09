@@ -6,6 +6,7 @@
 # COMMAND ----------
 
 import os
+import time
 
 dbutils.widgets.text("catalog", "workspace")
 dbutils.widgets.text("schema", "next_dollar_demo")
@@ -53,15 +54,18 @@ def statements(path):
 
 here = os.path.dirname(os.path.abspath("run_sql"))
 log = []
+t_stage = time.time()
 for f in STAGES[stage]:
     for stmt in statements(os.path.join(here, f)):
         first = next(l for l in stmt.splitlines() if l.strip())
-        log.append(f"[{f}] {first[:100]}")
-        print(log[-1])
+        t0 = time.time()
         out = spark.sql(stmt)
-        if f.startswith("tests/"):
-            for row in out.collect():
-                log.append(f"    {row[0]}")
-                print(log[-1])
-log.append(f"stage {stage} done")
+        rows = out.collect() if f.startswith("tests/") else []
+        log.append(f"{time.time() - t0:7.1f}s [{f}] {first[:100]}")
+        print(log[-1])
+        for row in rows:
+            log.append(f"    {row[0]}")
+            print(log[-1])
+log.append(f"stage {stage} done in {time.time() - t_stage:.1f}s")
+print(log[-1])
 dbutils.notebook.exit("\n".join(log))
