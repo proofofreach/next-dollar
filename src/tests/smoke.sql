@@ -1,0 +1,26 @@
+-- Smoke test, run by every install (next_dollar_build). It checks that the tables the dashboard and the Genie agent
+-- read exist and have the expected shape, and that the live planning functions run. One statement; it raises an
+-- error on failure. The full suite (tests/test_*.sql) runs in the next_dollar_verify job.
+-- Double-brace placeholders are job parameters; each becomes a SQL string literal. Tables are named relative to the schema set here.
+use identifier({{catalog}} || '.' || {{schema}});
+
+select case when e.n = 0 then raise_error('SM1 campaign_economics is empty')
+            when e.n_rel = 0 then raise_error('SM1 no reliable campaign (30 or more booked conversions)')
+            when r.n <> 1 then raise_error(concat('SM2 run_settings has ', r.n, ' rows'))
+            when s.n <> case r.primary_outcome when 'value' then 18 else 12 end then raise_error(concat('SM3 scenario_summary has ', s.n, ' rows'))
+            when p.n <> e.n_rel then raise_error(concat('SM4 rebalance_plan has ', p.n, ' rows, expected ', e.n_rel))
+            when b.n < 14 or b.n_null > 0 then raise_error(concat('SM5 brief_next_10pct has ', b.n, ' rows, ', b.n_null, ' without text'))
+            when f.n <> e.n_rel then raise_error(concat('SM6 response_curves has ', f.n, ' rows, expected ', e.n_rel))
+            when abs(m.spend - d.spend) > 0.01 then raise_error(concat('SM7 metric view spend ', m.spend, ' <> mature campaign_daily ', d.spend))
+            when abs(l.ratio - 1.1) > 0.0005 then raise_error(concat('SM8 plan_budget(extra_pct => 0.10) spends ', l.ratio, ' x current'))
+            else concat('SM pass: ', e.n, ' campaigns (', e.n_rel, ' reliable); scenario_summary ', s.n, ' rows; brief ', b.n,
+                        ' rows; metric view spend ', format_number(m.spend, 2), '; plan_budget budget ratio ', round(l.ratio, 5)) end as smoke
+from (select count(*) n, count_if(reliable) n_rel from campaign_economics) e
+cross join (select count(*) n, max(primary_outcome) primary_outcome from run_settings) r
+cross join (select count(*) n from scenario_summary) s
+cross join (select count(*) n from rebalance_plan) p
+cross join (select count(*) n, count_if(text is null) n_null from brief_next_10pct) b
+cross join (select count(*) n from response_curves) f
+cross join (select MEASURE(`Spend`) spend from reconciliation_metrics) m
+cross join (select sum(spend) spend from campaign_daily where mature) d
+cross join (select sum(spend_after) / sum(spend_before) ratio from plan_budget(extra_pct => 0.10)) l;

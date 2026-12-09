@@ -1,7 +1,9 @@
 # Databricks notebook source
 # MAGIC %md
 # MAGIC Runs the project's SQL files for one stage on any Spark compute, replacing each `{{name}}` placeholder with the widget's value as a SQL string literal (as a SQL file task does).
-# MAGIC Stages: `demo` (synthetic sample), `criteo` (case study; needs the raw file in the `raw` volume), `core` (model, metric view, planning functions, brief, scenarios, curve fit), `test`.
+# MAGIC The build job runs the same files as SQL file tasks on the warehouse; the verify job runs the `test` stage here, because the notebook prints every test's pass message.
+# MAGIC Stages: `demo` (synthetic sample), `criteo` (case study; needs the raw file in the `raw` volume), `custom` (nothing to load; checks that your input tables exist), `core` (model, metric view, planning functions, brief, scenarios, curve fit; on demo also truth scoring), `smoke` (fast install check), `test` (full suite, run by the verify job).
+# MAGIC Each statement's run time is printed and returned in the exit log.
 
 # COMMAND ----------
 
@@ -24,9 +26,11 @@ stage, dataset = PARAMS["stage"], PARAMS["dataset"]
 STAGES = {
     "demo": ["sample/generate_synthetic.sql"],
     "criteo": ["criteo/01_bronze.sql", "criteo/02_silver.sql", "criteo/03_to_contract.sql"],
-    "custom": [],  # bring your own input_* tables or views; see docs/input-contract.md
-    "core": ["core/20_gold.sql", "core/30_reconciliation.sql", "core/40_functions.sql", "core/45_brief.sql", "core/50_scenarios.sql", "core/60_response_fit.sql"],
-    "test": {"demo":   ["sample/truth_scoring.sql", "tests/test_core.sql", "tests/test_synthetic.sql", "tests/test_claims_demo.sql"],
+    "custom": ["custom/check_inputs.sql"],  # bring your own input_* tables or views; see docs/input-contract.md
+    "core": ["core/20_gold.sql", "core/30_reconciliation.sql", "core/40_functions.sql", "core/45_brief.sql", "core/50_scenarios.sql", "core/60_response_fit.sql"]
+            + (["sample/truth_scoring.sql"] if dataset == "demo" else []),  # the demo dashboard and Genie read truth_scores
+    "smoke": ["tests/smoke.sql"] + (["tests/smoke_demo.sql"] if dataset == "demo" else []),
+    "test": {"demo":   ["tests/test_core.sql", "tests/test_synthetic.sql", "tests/test_claims_demo.sql"],
              "criteo": ["tests/test_core.sql", "tests/test_claims_criteo.sql"],
              "custom": ["tests/test_core.sql"]}[dataset],
 }
@@ -60,7 +64,7 @@ for f in STAGES[stage]:
         first = next(l for l in stmt.splitlines() if l.strip())
         t0 = time.time()
         out = spark.sql(stmt)
-        rows = out.collect() if f.startswith("tests/") else []
+        rows = out.collect() if f.startswith(("tests/", "custom/")) else []
         log.append(f"{time.time() - t0:7.1f}s [{f}] {first[:100]}")
         print(log[-1])
         for row in rows:

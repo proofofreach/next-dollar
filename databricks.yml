@@ -2,6 +2,7 @@
 #
 #   databricks bundle deploy -t demo          # synthetic B2B sample with planted answers (default)
 #   databricks bundle run next_dollar_build -t demo
+#   databricks bundle run next_dollar_verify -t demo   # full test and claims suite, on demand
 #
 # The Genie agent definition names tables by catalog.schema, so regenerate it if you change those variables:
 #   python scripts/build_genie.py --catalog <catalog> --schema <schema> --dataset demo > resources/genie/demo.geniespace.json
@@ -17,7 +18,7 @@ variables:
     description: Schema for all tables and functions.
     default: next_dollar_demo
   dataset:
-    description: "Input source: demo (synthetic), criteo (case study) or custom (your own input_* tables)."
+    description: "Input source: demo (synthetic), criteo (case study) or custom (your own input_* tables). Set by the target, which also picks the load task."
     default: demo
   primary_outcome:
     description: "What plans optimize and score on by default: value (booked value) or booked (booked conversions). Use booked if value is NULL in your booked table."
@@ -41,9 +42,14 @@ variables:
 
 resources:
   jobs:
+    # Default install, as SQL file tasks on the SQL warehouse: inputs, model, planning functions, stored scenarios and
+    # brief (and truth scoring on demo), then a smoke test. Everything the dashboard and the Genie agent read is built
+    # here. Each target adds its own load_inputs task (see targets). The tasks form one chain on purpose: on a small
+    # warehouse, parallel SQL file tasks do not overlap; they queue, and a queued task starts 15-75 s after a slot
+    # frees, while a direct hand-off takes 2-4 s.
     next_dollar_build:
       name: next-dollar build (${bundle.target})
-      parameters:
+      parameters: &job_parameters
         - { name: catalog, default: "${var.catalog}" }
         - { name: schema, default: "${var.schema}" }
         - { name: dataset, default: "${var.dataset}" }
@@ -53,17 +59,35 @@ resources:
         - { name: booked_label, default: "${var.booked_label}" }
         - { name: value_label, default: "${var.value_label}" }
       tasks:
-        - task_key: load_inputs
-          notebook_task:
-            notebook_path: ./src/run_sql.py
-            base_parameters: { stage: "${var.dataset}" }
-        - task_key: build_core
+        - task_key: gold
           depends_on: [{ task_key: load_inputs }]
-          notebook_task:
-            notebook_path: ./src/run_sql.py
-            base_parameters: { stage: core }
+          sql_task: { warehouse_id: "${var.warehouse_id}", file: { path: ./src/core/20_gold.sql } }
+        - task_key: metric_view
+          depends_on: [{ task_key: gold }]
+          sql_task: { warehouse_id: "${var.warehouse_id}", file: { path: ./src/core/30_reconciliation.sql } }
+        - task_key: planner
+          depends_on: [{ task_key: metric_view }]
+          sql_task: { warehouse_id: "${var.warehouse_id}", file: { path: ./src/core/40_functions.sql } }
+        - task_key: brief
+          depends_on: [{ task_key: planner }]
+          sql_task: { warehouse_id: "${var.warehouse_id}", file: { path: ./src/core/45_brief.sql } }
+        - task_key: scenarios
+          depends_on: [{ task_key: brief }]
+          sql_task: { warehouse_id: "${var.warehouse_id}", file: { path: ./src/core/50_scenarios.sql } }
+        - task_key: response_fit
+          depends_on: [{ task_key: scenarios }]
+          sql_task: { warehouse_id: "${var.warehouse_id}", file: { path: ./src/core/60_response_fit.sql } }
+        - task_key: smoke_test
+          depends_on: [{ task_key: response_fit }]
+          sql_task: { warehouse_id: "${var.warehouse_id}", file: { path: ./src/tests/smoke.sql } }
+
+    # On demand (CI, maintainers): the full test and claims suite against the built tables.
+    #   databricks bundle run next_dollar_verify -t demo
+    next_dollar_verify:
+      name: next-dollar verify (${bundle.target})
+      parameters: *job_parameters
+      tasks:
         - task_key: run_tests
-          depends_on: [{ task_key: build_core }]
           notebook_task:
             notebook_path: ./src/run_sql.py
             base_parameters: { stage: test }
@@ -87,6 +111,18 @@ targets:
   demo:
     default: true
     resources:
+      jobs:
+        next_dollar_build:
+          tasks:
+            - task_key: load_inputs
+              sql_task: { warehouse_id: "${var.warehouse_id}", file: { path: ./src/sample/generate_synthetic.sql } }
+            # The demo dashboard and Genie agent read truth_scores, so truth scoring is part of the build.
+            - task_key: truth_scoring
+              depends_on: [{ task_key: smoke_test }]
+              sql_task: { warehouse_id: "${var.warehouse_id}", file: { path: ./src/sample/truth_scoring.sql } }
+            - task_key: smoke_test_truth
+              depends_on: [{ task_key: truth_scoring }]
+              sql_task: { warehouse_id: "${var.warehouse_id}", file: { path: ./src/tests/smoke_demo.sql } }
       schemas:
         next_dollar_demo:
           catalog_name: ${var.catalog}
@@ -97,6 +133,18 @@ targets:
     # Case study on the Criteo Attribution Modeling for Bidding dataset (CC BY-NC-SA 4.0).
     # Before the first run: create the schema and a volume named raw in it, and upload
     # criteo_attribution_dataset.tsv.gz from huggingface.co/datasets/criteo/criteo-attribution-dataset.
+    resources:
+      jobs:
+        next_dollar_build:
+          tasks:
+            - task_key: criteo_bronze
+              sql_task: { warehouse_id: "${var.warehouse_id}", file: { path: ./src/criteo/01_bronze.sql } }
+            - task_key: criteo_silver
+              depends_on: [{ task_key: criteo_bronze }]
+              sql_task: { warehouse_id: "${var.warehouse_id}", file: { path: ./src/criteo/02_silver.sql } }
+            - task_key: load_inputs
+              depends_on: [{ task_key: criteo_silver }]
+              sql_task: { warehouse_id: "${var.warehouse_id}", file: { path: ./src/criteo/03_to_contract.sql } }
     variables:
       schema: next_dollar
       dataset: criteo
@@ -104,4 +152,23 @@ targets:
       maturity_days: 0
       platform_label: post-click conversions
       booked_label: credited conversions
+      value_label: booked value
+
+  custom:
+    # Your own data: create input_spend, input_platform_conversions and input_booked_conversions (tables or views)
+    # in this schema first; see docs/input-contract.md. No synthetic data and no Criteo data is loaded.
+    # The schema is not bundle-managed, so bundle destroy never drops your input tables.
+    resources:
+      jobs:
+        next_dollar_build:
+          tasks:
+            - task_key: load_inputs
+              sql_task: { warehouse_id: "${var.warehouse_id}", file: { path: ./src/custom/check_inputs.sql } }
+    variables:
+      schema: next_dollar_custom
+      dataset: custom
+      primary_outcome: booked
+      maturity_days: 0
+      platform_label: platform conversions
+      booked_label: booked conversions
       value_label: booked value
