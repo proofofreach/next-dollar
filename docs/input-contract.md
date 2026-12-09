@@ -1,6 +1,6 @@
 # Input contract
 
-The accelerator reads three tables (or views) in your target schema. Map your own sources to them, set `dataset: custom`, and run the build job.
+The accelerator reads three tables (or views) in your target schema. Map your own sources to them and run `scripts/install.sh custom` (the `custom` target loads no sample data).
 
 | Table | Columns | Grain | Notes |
 |---|---|---|---|

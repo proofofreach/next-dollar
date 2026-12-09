@@ -39,10 +39,10 @@ The accelerator ships synthetic data with planted answers. It makes no ROI claim
 |---|---|
 | **Unity Catalog** | Holds the input tables, model tables, metric view and functions, with permissions and lineage. |
 | **Metric view** | `reconciliation_metrics`: governed measures for platform vs booked conversions. |
-| **SQL table functions** | `plan_budget`, `budget_summary` and `budget_brief`: the planner and the decision brief, callable from SQL, dashboards and Genie. |
+| **SQL table functions** | `plan_budget`, `budget_summary` and `budget_brief`: the planner and the decision brief, callable from SQL, dashboards and Genie. `plan_budget_many` and `budget_summary_many` are the batched engine behind them: they plan many argument sets in one query. |
 | **Genie agent** (formerly Genie space) | Natural-language questions over the tables, metric view and functions. |
 | **AI/BI dashboard** | The one-page view of reconciliation and the budget plan. |
-| **Job** | `next-dollar build`: loads inputs, builds the model, runs the tests. Serverless. |
+| **Jobs** | `next-dollar build`: loads inputs, builds the model and runs a smoke test, as SQL file tasks on the SQL warehouse. `next-dollar verify`: the full test and claims suite on serverless compute, on demand. |
 | **Bundle** | `databricks.yml` and `resources/`: creates all of the above. |
 
 ## Install in Your Workspace
@@ -63,14 +63,17 @@ databricks auth login --host https://<your-workspace-url>
 scripts/install.sh demo
 ```
 
-The script deploys the bundle, runs the build job (synthetic data, model, planning functions, truth scoring, tests), and deploys again to create the Genie agent, which needs its tables to exist first. It takes about 25 minutes and prints the links. The sample data is under 2 MB.
+The script deploys the bundle, runs the build job (synthetic data, model, planning functions, stored scenarios and brief, truth scoring, smoke test), and deploys again to create the Genie agent, which needs its tables to exist first. It takes 1.5 to 2.5 minutes and prints the links (measured on Free Edition with the Serverless Starter Warehouse, 2026-12-09: 93 s for `demo`, 135 s for `criteo`, 75 s for `custom` on 80 campaigns). The sample data is under 2 MB.
+
+The build runs as SQL file tasks on your SQL warehouse, in one chain. The full test and claims suite is a separate job: `databricks bundle run next_dollar_verify -t demo` (about 4 minutes on serverless notebook compute). Run it in CI or after you change SQL.
 
 ### What gets created
 
 | Resource | Name (demo target) | Notes |
 |---|---|---|
 | Schema | `workspace.next_dollar_demo` | Input tables, model tables, metric view, functions, scenarios, the stored brief, tests' ground truth, truth-scoring tables. |
-| Job | `next-dollar build (demo)` | Serverless notebook tasks: `load_inputs`, `build_core`, `run_tests`. |
+| Job | `next-dollar build (demo)` | SQL file tasks on the SQL warehouse, one per SQL file: `load_inputs`, `gold`, `metric_view`, `planner`, `brief`, `scenarios`, `response_fit`, `smoke_test`, and on `demo` `truth_scoring` and `smoke_test_truth`. |
+| Job | `next-dollar verify (demo)` | The full test and claims suite. Run it on demand; see [Tests](#tests). |
 | AI/BI dashboard | `Where should the next dollar go? (demo)` | Runs on your SQL warehouse. |
 | Genie agent | `Next dollar: budget questions (demo)` | Tables, metric view and the three functions attached. |
 
@@ -82,15 +85,15 @@ Set these in `databricks.yml` or pass `--var name=value` to `scripts/install.sh`
 |---|---|---|
 | `catalog` | `workspace` | Catalog for everything. |
 | `schema` | `next_dollar_demo` | Schema for everything. |
-| `dataset` | `demo` | `demo` (synthetic), `criteo` (case study) or `custom` (your own input tables). |
+| `dataset` | `demo` | `demo` (synthetic), `criteo` (case study) or `custom` (your own input tables). Set by the target (`-t demo`, `-t criteo`, `-t custom`), which also picks the load task. |
 | `primary_outcome` | `value` (`booked` on `criteo`) | What plans optimize and score on by default: `value` (booked value) or `booked` (booked conversions). |
 | `maturity_days` | `45` (`0` on `criteo`) | Newest days left out of economics and plans, because booked outcomes are not complete yet. |
 | `platform_label` | `leads` | Word for the platform count in brief text. |
 | `booked_label` | `sales-accepted opportunities` | Word for the booked count in brief text. |
 | `value_label` | `pipeline dollars` | Word for booked value in brief text. |
-| `warehouse_id` | looks up "Serverless Starter Warehouse" | SQL warehouse for the dashboard and Genie agent. |
+| `warehouse_id` | looks up "Serverless Starter Warehouse" | SQL warehouse for the build job, the dashboard and the Genie agent. |
 
-For `custom`, set `primary_outcome=booked` if `value` is NULL in your booked table.
+The `custom` target sets `primary_outcome=booked`. Set `primary_outcome=value` if your booked table has `value`.
 
 The Genie agent definition names tables by catalog and schema. If you change either, regenerate it. The dashboard is generated per dataset:
 
@@ -101,7 +104,13 @@ python scripts/build_dashboard.py --dataset custom > resources/dashboards/<targe
 
 ### Use your own data
 
-Create three tables or views in the target schema: `input_spend`, `input_platform_conversions` and `input_booked_conversions`, one row per campaign per day. The columns, rules and an example mapping from Google Ads and Salesforce are in [docs/input-contract.md](docs/input-contract.md). Then set `dataset: custom` and run the installer.
+The synthetic B2B data is only the default demo. Your own data does not need it, and the `custom` target does not load it (or the Criteo data).
+
+1. Create the schema (default `workspace.next_dollar_custom`; change it with `--var schema=<name>`).
+2. In it, create three tables or views: `input_spend`, `input_platform_conversions` and `input_booked_conversions`, one row per campaign per day. The columns, rules and an example mapping from Google Ads and Salesforce are in [docs/input-contract.md](docs/input-contract.md).
+3. Run `scripts/install.sh custom`. The build checks that the three inputs exist and are not empty, then builds the model, the stored scenarios and the brief.
+
+If you change the catalog or schema, regenerate the Genie agent definition first (see above). The bundle does not manage the `custom` schema, so `bundle destroy` never drops your input tables.
 
 ### Remove it
 
@@ -109,7 +118,7 @@ Create three tables or views in the target schema: `input_spend`, `input_platfor
 databricks bundle destroy -t demo
 ```
 
-This removes what the bundle created. For the `criteo` target, the schema is not bundle-managed; drop it yourself if you want the data gone.
+This removes what the bundle created. For the `criteo` and `custom` targets, the schema is not bundle-managed; drop it yourself if you want the data gone.
 
 ### Troubleshooting
 
@@ -117,7 +126,7 @@ This removes what the bundle created. For the `criteo` target, the schema is not
 |---|---|
 | First deploy fails on `genie_spaces` with "table does not exist" | Expected on a fresh schema. `scripts/install.sh` handles it; by hand, run the job and deploy again. |
 | `lookup: warehouse` fails | Your warehouse has another name. Pass `--var warehouse_id=<id>`. |
-| Metric view creation fails | Metric views need a recent serverless runtime (DBR 17.2+). |
+| Metric view creation fails | Metric views need a SQL warehouse on the current channel (serverless runtime DBR 17.2+ for the verify job). |
 | `budget is outside what the caps allow: total spend must stay between $X and $Y` | The requested budget can't be spent within the caps. Raise `max_scale` or lower `min_scale`. |
 | `primary_outcome is value but the booked table has no value` | Your booked table has no `value`. Set `primary_outcome=booked`. |
 
@@ -193,11 +202,11 @@ Rebalance the current budget:
 
 ### Tests
 
-The build job runs these. Each test fails the job when its check fails. Results below are from the final build (2026-12-08).
+The `next-dollar verify` job runs these on demand: `databricks bundle run next_dollar_verify -t <target>`. Run it in CI or after you change SQL. The default install runs only a smoke test (`tests/smoke.sql`, plus `tests/smoke_demo.sql` on `demo`): the tables the dashboard and Genie read exist and have the expected shape, and `plan_budget` runs. Each test fails its job when its check fails. Results below are from the verify runs of 2026-12-09.
 
 | File | Runs on | What it checks | Result |
 |---|---|---|---|
-| `tests/test_core.sql` | every dataset | C1–C14: metric view and economics totals match the mature rows; plans spend the budget within the caps; platform-led and primary plans cover the same campaigns; `budget_summary` identities (gain and loss add up); the reference plan is never beaten on its own unit; scenario budgets; brief shape, numbers, days-to-detect formula and wording. | 14 of 14 pass on `demo` and `criteo` |
+| `tests/test_core.sql` | every dataset | C1–C14, C16: metric view and economics totals match the mature rows; plans spend the budget within the caps; platform-led and primary plans cover the same campaigns; `budget_summary` identities (gain and loss add up); the reference plan is never beaten on its own unit; scenario budgets; brief shape, numbers, days-to-detect formula and wording; the stored scenarios (one batched call) equal the live per-call `budget_summary`. | 15 of 15 pass on `demo` and `criteo` |
 | `tests/test_synthetic.sql` | `demo` | S1–S15: planted lead-to-SAO rate and pipeline per SAO recovered (max error 2.5% and 3.8%); b recovered (78 fitted, median error 0.037, coverage 0.92); maturity cutoff (share 0.0362 in the newest 45 days against 0.0744); the Content Syndication trap at channel, plan and summary level; oracle feasibility and optimality; truth-scoring cases, including the one where the method fails. | 15 of 15 pass |
 | `tests/test_claims_demo.sql` | `demo` | Every number this README and `docs/truth-scoring.md` quote for the demo, against the tables. | all pass |
 | `tests/test_claims_criteo.sql` | `criteo` | Every Criteo number in this README, `docs/findings.md` and `docs/data-notes.md`, against the tables. | all pass |
@@ -241,12 +250,12 @@ Failures:
 
 - **Pluggable response curves:** use per-campaign b from `response_curves`, or import curves from PyMC-Marketing or Meridian output.
 - **Time window and active-campaign rule.**
-- **Input checks for custom installs.**
+- **Input checks for custom installs** beyond existence: types, duplicates, date gaps.
 
 ## Contributing
 
 1. Clone the repo and authenticate the Databricks CLI.
-2. Run `scripts/install.sh demo` against a workspace you control; the tests must pass.
+2. Run `scripts/install.sh demo` and then `databricks bundle run next_dollar_verify -t demo` against a workspace you control; every test must pass.
 3. Open a pull request.
 
 ## License
