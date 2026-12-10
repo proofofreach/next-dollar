@@ -1,25 +1,27 @@
 -- Core model. Reads only the input contract:
 --   input_spend(campaign_id, channel, date, spend)
 --   input_platform_conversions(campaign_id, date, conversions, value)
---   input_booked_conversions(campaign_id, date, conversions, value)
+--   input_booked_conversions(campaign_id, date, conversions, value), read through input_booked_mapped
 -- "Platform" = what the ad platform reports. "Booked" = what the advertiser's own books credit to the campaign.
 -- Booked outcomes arrive late. The newest maturity_days days are kept in campaign_daily (mature = false)
 -- but left out of campaign_economics, the metric view and all plans.
+-- Booked outcomes are joined through the approved campaign map (src/mapping/10_map.sql). Unmapped booked rows are left
+-- out and listed in unmatched_campaigns.
 -- Double-brace placeholders are job parameters; each becomes a SQL string literal. Tables are named relative to the schema set here.
 use identifier({{catalog}} || '.' || {{schema}});
 
 create or replace table campaign_daily
-comment 'One row per campaign per day: spend, platform-reported conversions, booked conversions and booked value. All days are kept; mature = false marks the newest maturity_days days, whose booked outcomes are not complete.'
+comment 'One row per campaign per day: spend, platform-reported conversions, booked conversions and booked value. All days are kept; mature = false marks the newest maturity_days days, whose booked outcomes are not complete. days_before_last_day = 0 is the last day in the data. Booked outcomes are joined through the approved campaign map. Unmapped booked rows are left out and listed in unmatched_campaigns.'
 as
 with keys as (
   select campaign_id, date from input_spend
   union select campaign_id, date from input_platform_conversions
-  union select campaign_id, date from input_booked_conversions
+  union select campaign_id, date from (select * from input_booked_mapped where campaign_id is not null)
 ),
 ch as (select campaign_id, max(channel) as channel from input_spend group by all),
 s as (select campaign_id, date, sum(spend) as spend from input_spend group by all),
 p as (select campaign_id, date, sum(conversions) as conversions from input_platform_conversions group by all),
-b as (select campaign_id, date, sum(conversions) as conversions, sum(value) as value from input_booked_conversions group by all),
+b as (select campaign_id, date, sum(conversions) as conversions, sum(value) as value from (select * from input_booked_mapped where campaign_id is not null) group by all),
 -- The last day in any input. (Criteo dates conversions after the last spend day; they must stay in.)
 last_day as (select max(date) as d from keys)
 select k.campaign_id, coalesce(ch.channel, 'Unknown') as channel, k.date,
@@ -27,7 +29,8 @@ select k.campaign_id, coalesce(ch.channel, 'Unknown') as channel, k.date,
        coalesce(p.conversions, 0) as platform_conversions,
        coalesce(b.conversions, 0) as booked_conversions,
        cast(coalesce(b.value, 0) as double) as booked_value,
-       k.date <= date_sub(last_day.d, cast({{maturity_days}} as int)) as mature
+       k.date <= date_sub(last_day.d, cast({{maturity_days}} as int)) as mature,
+       datediff(last_day.d, k.date) as days_before_last_day
 from keys k
 cross join last_day
 left join ch using (campaign_id)
@@ -36,7 +39,7 @@ left join p using (campaign_id, date)
 left join b using (campaign_id, date);
 
 create or replace table run_settings
-comment 'One row: the settings of this build. primary_outcome = what plans optimize and score on by default (booked or value). Budgets and outcomes everywhere are totals for the mature window: period_days days with spend, ending mature_through. The newest maturity_days days are left out.'
+comment 'One row: the settings of this build. primary_outcome = what plans optimize and score on by default (booked or value). Budgets and outcomes everywhere are totals for the mature window: period_days days with spend, ending mature_through. The newest maturity_days days are left out. currency = the ISO 4217 code of spend and booked value, or none for unitless cost.'
 as
 with d as (
   select max(date) as as_of_date,
@@ -52,7 +55,8 @@ select
        else {{primary_outcome}} end as primary_outcome,
   cast({{maturity_days}} as int) as maturity_days,
   d.as_of_date, d.mature_through, cast(d.period_days as int) as period_days,
-  {{platform_label}} as platform_label, {{booked_label}} as booked_label, {{value_label}} as value_label
+  {{platform_label}} as platform_label, {{booked_label}} as booked_label, {{value_label}} as value_label,
+  case when {{currency}} rlike '^([A-Za-z]{3}|none)$' then {{currency}} else raise_error('currency must be an ISO 4217 code such as USD, or none') end as currency
 from d;
 
 create or replace table campaign_economics
@@ -89,10 +93,10 @@ from m;
 
 alter table campaign_economics alter column booked_share comment 'Booked / platform-reported conversions. Below 1 means the platform claims more than the books show.';
 alter table campaign_economics alter column cpa_quartile_booked comment '1 = cheapest quarter of reliable campaigns on booked CPA, 4 = most expensive.';
-alter table campaign_economics alter column value_quartile comment '1 = quarter of reliable campaigns with the most booked value per dollar, 4 = the least. NULL when there is no booked value.';
+alter table campaign_economics alter column value_quartile comment '1 = quarter of reliable campaigns with the most booked value per unit of spend, 4 = the least. NULL when there is no booked value.';
 
 create or replace view attribution_swing
-comment 'Reliable campaigns ranked two ways: on the platform count and on the books (booked CPA, and booked value per dollar when there is value). Mature window only.'
+comment 'Reliable campaigns ranked two ways: on the platform count and on the books (booked CPA, and booked value per unit of spend when there is value). Mature window only.'
 as
 select campaign_id, channel, spend, platform_conversions, booked_conversions, booked_share,
        cpa_platform, cpa_booked, cpa_quartile_platform, cpa_quartile_booked,
@@ -109,3 +113,5 @@ select campaign_id, channel, spend, platform_conversions, booked_conversions, bo
             else 'Same in both' end as verdict_value
 from campaign_economics
 where reliable;
+
+alter table campaign_daily alter column days_before_last_day comment "0 = the last day in the data. Use this for 'the last N days', never today's date.";
