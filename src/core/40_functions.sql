@@ -1,7 +1,7 @@
 -- Budget planning functions as Unity Catalog SQL table functions, so Genie can answer any budget what-if.
 -- Method: outcome = outcome0 * (spend / spend0) ^ b per campaign, the same b for every campaign, each campaign bounded to
 -- [min_scale, max_scale] x current spend; every campaign inside its caps ends at the same marginal return (lam).
--- With one b for all campaigns, marginal cost = average cost / b, so this ranks campaigns by average outcome per dollar
+-- With one b for all campaigns, marginal cost = average cost / b, so this ranks campaigns by average outcome per unit of spend
 -- and the caps decide how far money moves. It is a cap-bounded ranking, not a measured response model.
 -- A log grid over lam (sized from the data) brackets the budget; the plan interpolates linearly between the two
 -- bracketing allocations. Both are feasible, so the result is feasible and spends exactly the budget.
@@ -11,6 +11,8 @@
 -- plan_budget_many is the one implementation. It plans many budgets in one query: plans that share b, caps and
 -- objective share one lam grid, and only the bracketing step runs per plan. plan_budget, budget_summary,
 -- budget_brief and the stored scenarios all call it, so every caller gets the same numbers.
+-- optimize_on and score_on: the strings 'null', '', 'none' and 'default' mean the same as NULL (the primary outcome),
+-- because a language model sometimes passes NULL as a string.
 -- Double-brace placeholders are job parameters; each becomes a SQL string literal. Tables are named relative to the schema set here.
 use identifier({{catalog}} || '.' || {{schema}});
 
@@ -22,7 +24,7 @@ returns table (
   plan_id INT,
   campaign_id STRING, channel STRING, spend_before DOUBLE, spend_after DOUBLE, spend_change DOUBLE,
   booked_before DOUBLE, booked_after DOUBLE, booked_change DOUBLE, marginal_cpa_after DOUBLE,
-  value_before DOUBLE, value_after DOUBLE, value_change DOUBLE, cap_status STRING
+  value_before DOUBLE, value_after DOUBLE, value_change DOUBLE, cap_status STRING COMMENT 'One of at_max, at_min, inside'
 )
 comment 'plan_budget for many argument sets in one query. Plans with the same b, caps and objective share one grid. Used by plan_budget, budget_summary, budget_brief and the stored scenarios.'
 return
@@ -35,7 +37,7 @@ params as (
     case when coalesce(r.min_scale, 0.5) < 0 or coalesce(r.max_scale, 1.5) <= coalesce(r.min_scale, 0.5) or coalesce(r.max_scale, 1.5) > 10
          then raise_error('need 0 <= min_scale < max_scale <= 10') else coalesce(r.min_scale, 0.5) end as lo,
     coalesce(r.max_scale, 1.5) as hi,
-    case when lower(coalesce(r.optimize_on, 'primary')) = 'primary' then st.primary_outcome
+    case when lower(trim(coalesce(r.optimize_on, 'primary'))) in ('primary', 'null', '', 'none', 'default') then st.primary_outcome
          when lower(r.optimize_on) in ('booked', 'credited') then 'booked'
          when lower(r.optimize_on) in ('value', 'pipeline') then 'value'
          when lower(r.optimize_on) in ('platform', 'vendor', 'post_click', 'leads') then 'platform'
@@ -132,19 +134,19 @@ select pl.plan_id, pl.campaign_id, pl.channel,
 from pl;
 
 create or replace function plan_budget(
-  extra_budget DOUBLE DEFAULT 0     COMMENT 'Dollars to add (positive) or remove (negative) on top of current spend of the reliable campaigns. 0 = rebalance the current budget.',
+  extra_budget DOUBLE DEFAULT 0     COMMENT 'Spend to add (positive) or remove (negative), in run_settings.currency, on top of current spend of the reliable campaigns. 0 = rebalance the current budget.',
   elasticity   DOUBLE DEFAULT 0.5   COMMENT 'Diminishing-returns exponent b, between 0.1 and 0.9. 0.5 is the central case; 0.3 is pessimistic, 0.7 optimistic. NULL = 0.5.',
   max_scale    DOUBLE DEFAULT 1.5   COMMENT 'Largest allowed spend as a multiple of current spend. 1.5 = at most +50%. NULL = 1.5.',
   min_scale    DOUBLE DEFAULT 0.5   COMMENT 'Smallest allowed spend as a multiple of current spend. 0.5 = at most -50%. 0 allows pausing. NULL = 0.5.',
-  optimize_on  STRING DEFAULT NULL  COMMENT 'What the plan maximizes. NULL or primary = run_settings.primary_outcome. booked = booked conversions. value (or pipeline) = booked value. platform (or vendor, leads) = the ad platform count.',
+  optimize_on  STRING DEFAULT NULL  COMMENT 'What the plan maximizes. Leave it out to use run_settings.primary_outcome. booked = booked conversions. value (or pipeline) = booked value. platform (or vendor, leads) = the ad platform count.',
   extra_pct    DOUBLE DEFAULT NULL  COMMENT 'Budget change as a share of current spend, e.g. 0.10 = add 10%, -0.2 = cut 20%. When set, it replaces extra_budget.'
 )
 returns table (
   campaign_id STRING, channel STRING, spend_before DOUBLE, spend_after DOUBLE, spend_change DOUBLE,
   booked_before DOUBLE, booked_after DOUBLE, booked_change DOUBLE, marginal_cpa_after DOUBLE,
-  value_before DOUBLE, value_after DOUBLE, value_change DOUBLE, cap_status STRING
+  value_before DOUBLE, value_after DOUBLE, value_change DOUBLE, cap_status STRING COMMENT 'One of at_max, at_min, inside'
 )
-comment 'Budget plan per campaign under one assumed curve for every campaign. With one b for all campaigns this ranks campaigns by average outcome per dollar; the caps decide how far money moves.'
+comment 'Budget plan per campaign under one assumed curve for every campaign. With one b for all campaigns this ranks campaigns by average outcome per unit of spend; the caps decide how far money moves.'
 return
 select campaign_id, channel, spend_before, spend_after, spend_change, booked_before, booked_after, booked_change,
        marginal_cpa_after, value_before, value_after, value_change, cap_status
@@ -173,11 +175,11 @@ return
 with st as (select primary_outcome from run_settings),
 sc as (
   select q.scenario_id,
-         case when lower(coalesce(q.score_on, 'primary')) = 'primary' then st.primary_outcome
+         case when lower(trim(coalesce(q.score_on, 'primary'))) in ('primary', 'null', '', 'none', 'default') then st.primary_outcome
               when lower(q.score_on) in ('booked', 'credited') then 'booked'
               when lower(q.score_on) in ('value', 'pipeline') then 'value'
               else raise_error('score_on must be booked or value') end as unit,
-         case when lower(coalesce(q.optimize_on, 'primary')) = 'primary' then st.primary_outcome
+         case when lower(trim(coalesce(q.optimize_on, 'primary'))) in ('primary', 'null', '', 'none', 'default') then st.primary_outcome
               when lower(q.optimize_on) in ('booked', 'credited') then 'booked'
               when lower(q.optimize_on) in ('value', 'pipeline') then 'value'
               when lower(q.optimize_on) in ('platform', 'vendor', 'post_click', 'leads') then 'platform'
@@ -249,13 +251,13 @@ from s;
 
 
 create or replace function budget_summary(
-  extra_budget DOUBLE DEFAULT 0      COMMENT 'Dollars to add (positive) or remove (negative) on top of current spend of the reliable campaigns.',
+  extra_budget DOUBLE DEFAULT 0      COMMENT 'Spend to add (positive) or remove (negative), in run_settings.currency, on top of current spend of the reliable campaigns.',
   elasticity   DOUBLE DEFAULT 0.5    COMMENT 'Diminishing-returns exponent b, between 0.1 and 0.9. 0.5 is the central case. NULL = 0.5.',
   max_scale    DOUBLE DEFAULT 1.5    COMMENT 'Largest allowed spend as a multiple of current spend. NULL = 1.5.',
   min_scale    DOUBLE DEFAULT 0.5    COMMENT 'Smallest allowed spend as a multiple of current spend. NULL = 0.5.',
-  optimize_on  STRING DEFAULT NULL   COMMENT 'What this plan maximizes: NULL or primary (run_settings.primary_outcome), booked, value or platform.',
+  optimize_on  STRING DEFAULT NULL   COMMENT 'What this plan maximizes: booked, value or platform. Leave it out to use run_settings.primary_outcome.',
   extra_pct    DOUBLE DEFAULT NULL   COMMENT 'Budget change as a share of current spend, e.g. 0.10 = add 10%. When set, it replaces extra_budget.',
-  score_on     STRING DEFAULT NULL   COMMENT 'Unit the plan is judged in: NULL or primary (run_settings.primary_outcome), booked or value. platform is not allowed.'
+  score_on     STRING DEFAULT NULL   COMMENT 'Unit the plan is judged in: booked or value. Leave it out to use run_settings.primary_outcome. platform is not allowed.'
 )
 returns table (
   optimize_on STRING, score_on STRING,

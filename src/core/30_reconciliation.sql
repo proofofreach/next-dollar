@@ -36,7 +36,7 @@ as $$
       synonyms: [conversions, booked, CRM conversions, credited conversions, opportunities, SAOs, sales-accepted opportunities]
     - name: Booked Value
       expr: SUM(booked_value)
-      comment: "Money value of booked conversions. Pipeline dollars in B2B."
+      comment: "Money value of booked conversions, in run_settings.currency. Pipeline value in B2B."
       synonyms: [pipeline, pipeline dollars, opportunity value]
     - name: Booked Share
       expr: "MEASURE(`Booked Conversions`) / MEASURE(`Platform Conversions`)"
@@ -53,7 +53,7 @@ as $$
       synonyms: [CPA, cost per conversion, booked CPA, cost per opportunity, cost per SAO]
     - name: Value per Dollar
       expr: "MEASURE(`Booked Value`) / MEASURE(`Spend`)"
-      synonyms: [pipeline per dollar, pipeline to spend]
+      synonyms: [pipeline per dollar, pipeline per unit of spend, pipeline to spend]
     - name: Value per Booked Conversion
       expr: "MEASURE(`Booked Value`) / MEASURE(`Booked Conversions`)"
       synonyms: [average opportunity size, pipeline per opportunity]
