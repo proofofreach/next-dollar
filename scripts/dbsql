@@ -1,10 +1,15 @@
 #!/usr/bin/env bash
 # Run one SQL statement on the workspace SQL warehouse and print the result as TSV.
 # Usage: scripts/dbsql "select 1"   or   scripts/dbsql -f file.sql (statements split on lines ending with ';')
-# In files, each placeholder becomes a SQL string literal (as in a SQL file task): {{catalog}}, {{schema}}, {{primary_outcome}}, {{maturity_days}}, {{platform_label}}, {{booked_label}} and
-# {{value_label}} are replaced by DBSQL_CATALOG, DBSQL_SCHEMA, DBSQL_PRIMARY_OUTCOME, DBSQL_MATURITY_DAYS,
-# DBSQL_PLATFORM_LABEL, DBSQL_BOOKED_LABEL, DBSQL_VALUE_LABEL
-# (defaults: workspace, next_dollar, booked, 0, post-click conversions, credited conversions, booked value).
+# In files, each {{name}} placeholder becomes a SQL string literal (as in a SQL file task), from the environment
+# variable DBSQL_<NAME> (upper case) or the default below. Defaults match the criteo target:
+#   catalog workspace, schema next_dollar, primary_outcome booked, maturity_days 0, platform_label post-click conversions,
+#   booked_label credited conversions, value_label booked value, currency none, min_match_rate 0.80, min_date_coverage 0.90,
+#   min_period_days 28, tieout_tolerance 0.02, map_review_threshold 0.60, map_auto_approve_threshold (empty),
+#   enable_ai true, llm_endpoint databricks-meta-llama-3-3-70b-instruct, embedding_endpoint databricks-gte-large-en,
+#   enable_vector_search false, vector_search_endpoint next-dollar-vs, channel_list (the default JSON list),
+#   setup_source_schema (empty), setup_table_pattern %, sample_defects mapping, alert_pause_status PAUSED,
+#   genie_min_pass_rate 0.70, dataset criteo.
 set -euo pipefail
 # Warehouse: DBSQL_WAREHOUSE if set, otherwise the first SQL warehouse in the workspace.
 WH="${DBSQL_WAREHOUSE:-$(databricks warehouses list -o json | jq -r '.[0].id')}"
@@ -15,10 +20,29 @@ run() {
   resp=$(databricks api post /api/2.0/sql/statements --json "$body")
   id=$(jq -r .statement_id <<<"$resp"); state=$(jq -r .status.state <<<"$resp")
   while [[ "$state" == PENDING || "$state" == RUNNING ]]; do
-    sleep 5; resp=$(databricks api get "/api/2.0/sql/statements/$id"); state=$(jq -r .status.state <<<"$resp")
+    sleep 5; resp=$(databricks api get "/api/2.0/sql/statements/$id") || { state=RUNNING; continue; }; state=$(jq -r .status.state <<<"$resp")
   done
   if [[ "$state" != SUCCEEDED ]]; then jq -r '.status.error.message // .' <<<"$resp" >&2; exit 1; fi
   jq -r '(.manifest.schema.columns // [] | map(.name) | select(length>0) | @tsv), (.result.data_array // [] | .[] | @tsv)' <<<"$resp"
+}
+# Replace {{name}} placeholders with SQL string literals (Python, because channel_list holds JSON with double quotes).
+fill() {
+  python3 -c '
+import os, re, sys
+D = {"catalog": "workspace", "schema": "next_dollar", "dataset": "criteo", "primary_outcome": "booked", "maturity_days": "0",
+     "platform_label": "post-click conversions", "booked_label": "credited conversions", "value_label": "booked value", "currency": "none",
+     "min_match_rate": "0.80", "min_date_coverage": "0.90", "min_period_days": "28", "tieout_tolerance": "0.02",
+     "map_review_threshold": "0.60", "map_auto_approve_threshold": "", "enable_ai": "true",
+     "llm_endpoint": "databricks-meta-llama-3-3-70b-instruct", "embedding_endpoint": "databricks-gte-large-en",
+     "enable_vector_search": "false", "vector_search_endpoint": "next-dollar-vs",
+     "channel_list": "[\"Paid Search\",\"Paid Social\",\"Display\",\"Video\",\"Email\",\"Content Syndication\",\"Review Sites\",\"Webinars\",\"Events\",\"Affiliate\",\"Other\"]",
+     "setup_source_schema": "", "setup_table_pattern": "%", "sample_defects": "mapping", "alert_pause_status": "PAUSED",
+     "genie_min_pass_rate": "0.70"}
+P = {k: os.environ.get("DBSQL_" + k.upper(), v) for k, v in D.items()}
+P["vs_index"] = P["catalog"] + "." + P["schema"] + ".map_source_index"
+lit = lambda v: "'"'"'" + v.replace("\\", "\\\\").replace("'"'"'", "\\'"'"'") + "'"'"'"
+sys.stdout.write(re.sub(r"\{\{(\w+)\}\}", lambda m: lit(P[m.group(1)]) if m.group(1) in P else m.group(0), open(sys.argv[1]).read()))
+' "$1"
 }
 if [[ "${1:-}" == "-f" ]]; then
   stmt=""
@@ -26,11 +50,7 @@ if [[ "${1:-}" == "-f" ]]; then
     [[ "$line" =~ ^[[:space:]]*-- ]] && continue
     stmt+="$line"$'\n'
     if [[ "$line" =~ \;[[:space:]]*$ ]]; then echo ">> $(grep -m1 -v '^[[:space:]]*$' <<<"$stmt" | cut -c1-90)" >&2; run "$stmt"; stmt=""; fi
-  done < <(sed -e "s/{{catalog}}/'${DBSQL_CATALOG:-workspace}'/g" -e "s/{{schema}}/'${DBSQL_SCHEMA:-next_dollar}'/g" \
-              -e "s/{{primary_outcome}}/'${DBSQL_PRIMARY_OUTCOME:-booked}'/g" -e "s/{{maturity_days}}/'${DBSQL_MATURITY_DAYS:-0}'/g" \
-              -e "s/{{platform_label}}/'${DBSQL_PLATFORM_LABEL:-post-click conversions}'/g" \
-              -e "s/{{booked_label}}/'${DBSQL_BOOKED_LABEL:-credited conversions}'/g" \
-              -e "s/{{value_label}}/'${DBSQL_VALUE_LABEL:-booked value}'/g" "$2")
+  done < <(fill "$2")
   if [[ -n "${stmt//[[:space:]]/}" ]]; then run "$stmt"; fi
 else
   run "$1"
