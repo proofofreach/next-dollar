@@ -63,6 +63,25 @@
    ]
   },
   {
+   "name": "ds_readiness",
+   "displayName": "Input checks",
+   "queryLines": [
+    "SELECT check_id, severity, status, value, threshold, detail\n",
+    "FROM readiness_report\n",
+    "ORDER BY CASE status WHEN 'fail' THEN 0 WHEN 'warn' THEN 1 ELSE 2 END, check_id\n"
+   ]
+  },
+  {
+   "name": "ds_unmatched",
+   "displayName": "Unmatched campaigns",
+   "queryLines": [
+    "SELECT side, campaign_id, campaign_name, booked_value, booked_conversions, spend\n",
+    "FROM unmatched_campaigns\n",
+    "WHERE size_rank <= 10\n",
+    "ORDER BY side, size_rank\n"
+   ]
+  },
+  {
    "name": "ds_verdict",
    "displayName": "Attribution swing",
    "queryLines": [
@@ -93,7 +112,7 @@
       "name": "header",
       "multilineTextboxSpec": {
        "lines": [
-        "# Where should the next dollar go?\n\n**Platform** counts are what the ad platforms report. **Booked** counts are what your own books credit to each campaign. The gap between them changes which campaigns look efficient. The plans assume one diminishing-returns curve for every campaign (outcome grows with spend^0.5) and keep each campaign within 50% to 150% of today's spend. Under that assumption the plan is a ranking by average outcome per dollar. Ask the linked Genie agent for any other budget, cap or assumption, or for a brief."
+        "# Where should the next dollar go?\n\n**Platform** counts are what the ad platforms report. **Booked** counts are what your own books credit to each campaign. The gap between them changes which campaigns look efficient. The plans assume one diminishing-returns curve for every campaign (outcome grows with spend^0.5) and keep each campaign within 50% to 150% of today's spend. Under that assumption the plan is a ranking by average outcome per unit of spend. Ask the linked Genie agent for any other budget, cap or assumption, or for a brief. Spend, costs and value are in USD."
        ]
       }
      },
@@ -829,7 +848,7 @@
         "title": "Rebalance plan: spend change by campaign",
         "showTitle": true,
         "showDescription": true,
-        "description": "Money moves toward campaigns with more booked outcome per dollar, within 50% to 150% of current spend."
+        "description": "Money moves toward campaigns with more booked outcome per unit of spend, within 50% to 150% of current spend."
        }
       }
      },
@@ -1081,6 +1100,213 @@
     },
     {
      "widget": {
+      "name": "readiness",
+      "queries": [
+       {
+        "name": "main_query",
+        "query": {
+         "datasetName": "ds_readiness",
+         "fields": [
+          {
+           "name": "check_id",
+           "expression": "`check_id`"
+          },
+          {
+           "name": "severity",
+           "expression": "`severity`"
+          },
+          {
+           "name": "status",
+           "expression": "`status`"
+          },
+          {
+           "name": "value",
+           "expression": "`value`"
+          },
+          {
+           "name": "threshold",
+           "expression": "`threshold`"
+          },
+          {
+           "name": "detail",
+           "expression": "`detail`"
+          }
+         ],
+         "disaggregated": true
+        }
+       }
+      ],
+      "spec": {
+       "version": 2,
+       "widgetType": "table",
+       "encodings": {
+        "columns": [
+         {
+          "fieldName": "check_id",
+          "displayName": "Check"
+         },
+         {
+          "fieldName": "severity",
+          "displayName": "Severity"
+         },
+         {
+          "fieldName": "status",
+          "displayName": "Status"
+         },
+         {
+          "fieldName": "value",
+          "displayName": "Value",
+          "format": {
+           "type": "number",
+           "decimalPlaces": {
+            "type": "exact",
+            "places": 2
+           }
+          }
+         },
+         {
+          "fieldName": "threshold",
+          "displayName": "Threshold",
+          "format": {
+           "type": "number",
+           "decimalPlaces": {
+            "type": "exact",
+            "places": 2
+           }
+          }
+         },
+         {
+          "fieldName": "detail",
+          "displayName": "Detail"
+         }
+        ]
+       },
+       "frame": {
+        "title": "Input checks of the last build",
+        "showTitle": true,
+        "showDescription": true,
+        "description": "Hard checks stop the build. Soft checks warn."
+       }
+      }
+     },
+     "position": {
+      "x": 0,
+      "y": 43,
+      "width": 6,
+      "height": 7
+     }
+    },
+    {
+     "widget": {
+      "name": "unmatched",
+      "queries": [
+       {
+        "name": "main_query",
+        "query": {
+         "datasetName": "ds_unmatched",
+         "fields": [
+          {
+           "name": "side",
+           "expression": "`side`"
+          },
+          {
+           "name": "campaign_id",
+           "expression": "`campaign_id`"
+          },
+          {
+           "name": "campaign_name",
+           "expression": "`campaign_name`"
+          },
+          {
+           "name": "booked_value",
+           "expression": "`booked_value`"
+          },
+          {
+           "name": "booked_conversions",
+           "expression": "`booked_conversions`"
+          },
+          {
+           "name": "spend",
+           "expression": "`spend`"
+          }
+         ],
+         "disaggregated": true
+        }
+       }
+      ],
+      "spec": {
+       "version": 2,
+       "widgetType": "table",
+       "encodings": {
+        "columns": [
+         {
+          "fieldName": "side",
+          "displayName": "Side"
+         },
+         {
+          "fieldName": "campaign_id",
+          "displayName": "Campaign"
+         },
+         {
+          "fieldName": "campaign_name",
+          "displayName": "Name"
+         },
+         {
+          "fieldName": "booked_value",
+          "displayName": "Booked value",
+          "format": {
+           "type": "number-currency",
+           "currencyCode": "USD",
+           "abbreviation": "compact",
+           "decimalPlaces": {
+            "type": "max",
+            "places": 0
+           }
+          }
+         },
+         {
+          "fieldName": "booked_conversions",
+          "displayName": "Booked",
+          "format": {
+           "type": "number",
+           "decimalPlaces": {
+            "type": "exact",
+            "places": 0
+           }
+          }
+         },
+         {
+          "fieldName": "spend",
+          "displayName": "Spend",
+          "format": {
+           "type": "number-currency",
+           "currencyCode": "USD",
+           "abbreviation": "compact",
+           "decimalPlaces": {
+            "type": "max",
+            "places": 0
+           }
+          }
+         }
+        ]
+       },
+       "frame": {
+        "title": "Unmatched campaigns (top 10 per side)",
+        "showTitle": true,
+        "showDescription": true,
+        "description": "Booked outcomes with no mapped ad campaign, and spend with no booked outcome. Map them in campaign_map."
+       }
+      }
+     },
+     "position": {
+      "x": 6,
+      "y": 43,
+      "width": 6,
+      "height": 7
+     }
+    },
+    {
+     "widget": {
       "name": "footer",
       "multilineTextboxSpec": {
        "lines": [
@@ -1090,7 +1316,7 @@
      },
      "position": {
       "x": 0,
-      "y": 43,
+      "y": 50,
       "width": 12,
       "height": 2
      }

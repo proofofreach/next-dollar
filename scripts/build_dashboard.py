@@ -3,22 +3,38 @@
   python scripts/build_dashboard.py --dataset demo   > resources/dashboards/demo.lvdash.json
   python scripts/build_dashboard.py --dataset criteo > resources/dashboards/criteo.lvdash.json
   python scripts/build_dashboard.py --dataset demo --sql     prints every dataset query
+  --currency <ISO 4217 code> sets the money format (default: the dataset's, USD for demo and custom); --currency none
+  shows plain numbers ("cost units"). The math is currency-neutral; only the display changes.
 """
 import argparse
 import json
 
 DATASETS = {
     "demo": {"platform": "leads", "booked": "sales-accepted opportunities", "booked_short": "opportunities",
-             "value": "pipeline", "maturity_days": 45, "primary": "value"},
+             "value": "pipeline", "maturity_days": 45, "primary": "value", "currency": "USD"},
     "criteo": {"platform": "post-click conversions", "booked": "credited conversions", "booked_short": "credited conversions",
-               "value": "booked value", "maturity_days": 0, "primary": "booked"},
+               "value": "booked value", "maturity_days": 0, "primary": "booked", "currency": "none"},
     "custom": {"platform": "platform conversions", "booked": "booked conversions", "booked_short": "booked conversions",
-               "value": "booked value", "maturity_days": 0, "primary": "booked"},
+               "value": "booked value", "maturity_days": 0, "primary": "booked", "currency": "USD"},
 }
 
 RED, GREEN, GREY = "#D1495B", "#2A9D8F", "#9AA5B1"
-USD2 = {"type": "number-currency", "currencyCode": "USD", "decimalPlaces": {"type": "exact", "places": 2}}
-USD0 = {"type": "number-currency", "currencyCode": "USD", "abbreviation": "compact", "decimalPlaces": {"type": "max", "places": 0}}
+MONEY2, MONEY0, MONEY_UNIT = None, None, None  # set by set_currency()
+
+
+def set_currency(code):
+    """Money formats for one currency (ISO 4217), or plain numbers for 'none'."""
+    global MONEY2, MONEY0, MONEY_UNIT
+    if code.lower() == "none":
+        MONEY2 = {"type": "number", "decimalPlaces": {"type": "exact", "places": 2}}
+        MONEY0 = {"type": "number-plain", "abbreviation": "compact", "decimalPlaces": {"type": "max", "places": 0}}
+        MONEY_UNIT = "cost units"
+    else:
+        MONEY2 = {"type": "number-currency", "currencyCode": code.upper(), "decimalPlaces": {"type": "exact", "places": 2}}
+        MONEY0 = {"type": "number-currency", "currencyCode": code.upper(), "abbreviation": "compact", "decimalPlaces": {"type": "max", "places": 0}}
+        MONEY_UNIT = code.upper()
+
+
 PCT0 = {"type": "number-percent", "decimalPlaces": {"type": "max", "places": 0}}
 PCT1 = {"type": "number-percent", "decimalPlaces": {"type": "exact", "places": 1}}
 INT = {"type": "number-plain", "abbreviation": "compact", "decimalPlaces": {"type": "max", "places": 1}}
@@ -145,12 +161,13 @@ ORDER BY world, plan"""
               "**Platform** counts are what the ad platforms report. **Booked** counts are what your own books credit to each campaign. "
               "The gap between them changes which campaigns look efficient. "
               "The plans assume one diminishing-returns curve for every campaign (outcome grows with spend^0.5) and keep each campaign "
-              "within 50% to 150% of today's spend. Under that assumption the plan is a ranking by average outcome per dollar. "
-              "Ask the linked Genie agent for any other budget, cap or assumption, or for a brief.")
+              "within 50% to 150% of today's spend. Under that assumption the plan is a ranking by average outcome per unit of spend. "
+              "Ask the linked Genie agent for any other budget, cap or assumption, or for a brief. "
+              f"Spend, costs and value are in {MONEY_UNIT}.")
     if value:
         newest = f" The newest {cfg['maturity_days']} days are left out." if cfg["maturity_days"] else ""
         header += (f"\n\nPlatform count = {cfg['platform']}. Booked = {cfg['booked']}, dated by lead day. "
-                   f"Value = {cfg['value']} dollars.{newest}")
+                   f"Value = {cfg['value']}, in {MONEY_UNIT}.{newest}")
 
     loss_counter = counter("kpi-platform-loss", "Outcome lost by planning on platform numbers", "loss_pct_of_reference", PCT1, None,
                            "Whole budget plus 10%, planned on the platform count, against the same budget planned on the books. b = 0.5.")
@@ -161,8 +178,8 @@ ORDER BY world, plan"""
                    {"version": 3, "widgetType": "bar", "mark": {"layout": "group"},
                     "encodings": {"x": {"fieldName": "elasticity_label", "scale": {"type": "categorical"}, "displayName": "Assumed diminishing returns"},
                                   "y": {"fieldName": "gain_total", "scale": {"type": "quantitative"},
-                                        "displayName": "Gain against today" + (" (pipeline $)" if value else " (booked conversions)"),
-                                        "format": USD0 if value else INT},
+                                        "displayName": "Gain against today" + (f" (pipeline, {MONEY_UNIT})" if value else " (booked conversions)"),
+                                        "format": MONEY0 if value else INT},
                                   "color": {"fieldName": "plan_rule", "scale": {"type": "categorical", "mappings": scen_colors}, "displayName": "Plan"},
                                   "label": {"show": True}},
                     "frame": frame("Plan gain with 10% more budget: which count you plan on",
@@ -171,11 +188,11 @@ ORDER BY world, plan"""
     rebalance = chart("rebalance-moves", "ds_campaigns", [field("campaign_id"), field("rebalance_change"), field("rebalance_action")],
                       {"version": 3, "widgetType": "bar",
                        "encodings": {"x": {"fieldName": "campaign_id", "scale": {"type": "categorical", "sort": {"by": "value"}}, "displayName": "Campaign"},
-                                     "y": {"fieldName": "rebalance_change", "scale": {"type": "quantitative"}, "displayName": "Spend change", "format": USD0},
+                                     "y": {"fieldName": "rebalance_change", "scale": {"type": "quantitative"}, "displayName": "Spend change", "format": MONEY0},
                                      "color": {"fieldName": "rebalance_action", "scale": {"type": "categorical", "mappings": [
                                          {"value": "Raise", "color": GREEN}, {"value": "Cut", "color": RED}, {"value": "Hold", "color": GREY}]}, "displayName": "Action"}},
                        "frame": frame("Rebalance plan: spend change by campaign",
-                                      "Money moves toward campaigns with more booked outcome per dollar, within 50% to 150% of current spend.")},
+                                      "Money moves toward campaigns with more booked outcome per unit of spend, within 50% to 150% of current spend.")},
                       None, orders=[{"direction": "ASC", "expression": "`rebalance_change`"}])
     brief = chart("brief", "ds_brief", [field("seq"), field("section"), field("text")],
                   {"version": 2, "widgetType": "table",
@@ -183,14 +200,14 @@ ORDER BY world, plan"""
                    "frame": frame("Decision brief: add 10%", "From budget_brief(extra_pct => 0.10). Ask Genie for a brief on any other budget.")},
                   None, orders=[{"direction": "ASC", "expression": "`seq`"}])
 
-    table_cols = [("campaign_id", "Campaign", None), ("channel", "Channel", None), ("spend", "Spend", USD0),
+    table_cols = [("campaign_id", "Campaign", None), ("channel", "Channel", None), ("spend", "Spend", MONEY0),
                   ("platform_conversions", "Platform count", NUM0), ("booked_conversions", "Booked", NUM0),
-                  ("booked_share", "Booked share", PCT0), ("cpa_platform", "Cost per platform conv.", USD2), ("cpa_booked", "Cost per booked", USD2)]
+                  ("booked_share", "Booked share", PCT0), ("cpa_platform", "Cost per platform conv.", MONEY2), ("cpa_booked", "Cost per booked", MONEY2)]
     if value:
-        table_cols += [("booked_value", "Pipeline", USD0), ("value_per_dollar", "Pipeline per dollar", NUM2), ("verdict_value", "Platform vs books", None)]
+        table_cols += [("booked_value", "Pipeline", MONEY0), ("value_per_dollar", "Pipeline per unit of spend", NUM2), ("verdict_value", "Platform vs books", None)]
     else:
         table_cols += [("verdict", "Platform vs books", None)]
-    table_cols += [("rebalance_action", "Rebalance", None), ("rebalance_spend", "Spend after rebalance", USD0)]
+    table_cols += [("rebalance_action", "Rebalance", None), ("rebalance_spend", "Spend after rebalance", MONEY0)]
     campaign_table = chart("campaign-table", "ds_campaigns", [field(c) for c, _, _ in table_cols],
                            {"version": 2, "widgetType": "table",
                             "encodings": {"columns": [dict({"fieldName": c, "displayName": d}, **({"format": f} if f else {})) for c, d, f in table_cols]},
@@ -204,40 +221,65 @@ ORDER BY world, plan"""
         w["position"] = p
         return w
 
+    # Input checks and the unmatched queue: one row above the footer on every dataset.
+    readiness_sql = """SELECT check_id, severity, status, value, threshold, detail
+FROM readiness_report
+ORDER BY CASE status WHEN 'fail' THEN 0 WHEN 'warn' THEN 1 ELSE 2 END, check_id"""
+    unmatched_sql = """SELECT side, campaign_id, campaign_name, booked_value, booked_conversions, spend
+FROM unmatched_campaigns
+WHERE size_rank <= 10
+ORDER BY side, size_rank"""
+    readiness = chart("readiness", "ds_readiness", [field(c) for c in ("check_id", "severity", "status", "value", "threshold", "detail")],
+                      {"version": 2, "widgetType": "table",
+                       "encodings": {"columns": [{"fieldName": "check_id", "displayName": "Check"}, {"fieldName": "severity", "displayName": "Severity"},
+                                                 {"fieldName": "status", "displayName": "Status"}, {"fieldName": "value", "displayName": "Value", "format": NUM2},
+                                                 {"fieldName": "threshold", "displayName": "Threshold", "format": NUM2},
+                                                 {"fieldName": "detail", "displayName": "Detail"}]},
+                       "frame": frame("Input checks of the last build", "Hard checks stop the build. Soft checks warn.")}, None)
+    unmatched = chart("unmatched", "ds_unmatched", [field(c) for c in ("side", "campaign_id", "campaign_name", "booked_value", "booked_conversions", "spend")],
+                      {"version": 2, "widgetType": "table",
+                       "encodings": {"columns": [{"fieldName": "side", "displayName": "Side"}, {"fieldName": "campaign_id", "displayName": "Campaign"},
+                                                 {"fieldName": "campaign_name", "displayName": "Name"},
+                                                 {"fieldName": "booked_value", "displayName": "Booked value", "format": MONEY0},
+                                                 {"fieldName": "booked_conversions", "displayName": "Booked", "format": NUM0},
+                                                 {"fieldName": "spend", "displayName": "Spend", "format": MONEY0}]},
+                       "frame": frame("Unmatched campaigns (top 10 per side)",
+                                      "Booked outcomes with no mapped ad campaign, and spend with no booked outcome. Map them in campaign_map.")}, None)
+
     if value:
         layout = [
             text("header", header, pos(0, 0, 12, 4)),
-            counter("kpi-value-per-dollar", f"{cfg['value'].capitalize()} per dollar today", "value_per_dollar", NUM2, pos(0, 4, 2, 3),
+            counter("kpi-value-per-dollar", f"{cfg['value'].capitalize()} per unit of spend today", "value_per_dollar", NUM2, pos(0, 4, 2, 3),
                     "Booked value / spend, mature window"),
             counter("kpi-booked-share", f"{cfg['platform'].capitalize()} that became {cfg['booked_short']}", "booked_share", PCT1, pos(2, 4, 2, 3),
                     "Booked / platform count, mature window"),
-            counter("kpi-gain", "Plan gain, next 10%", "plan_gain_next_10pct", USD0, pos(4, 4, 3, 3),
+            counter("kpi-gain", "Plan gain, next 10%", "plan_gain_next_10pct", MONEY0, pos(4, 4, 3, 3),
                     "Assumed curve, b = 0.5. See the chart for the range."),
-            counter("kpi-marginal", f"Model: {cfg['value']} per extra dollar, next 10%", "value_per_extra_dollar_next_10pct", NUM2, pos(7, 4, 2, 3),
+            counter("kpi-marginal", f"Model: {cfg['value']} per extra unit of spend, next 10%", "value_per_extra_dollar_next_10pct", NUM2, pos(7, 4, 2, 3),
                     "Assumed curve, b = 0.5. Not a measurement."),
             place(loss_counter, pos(9, 4, 3, 3)),
             chart("channel-trap", "ds_channel", [field("channel"), field("cpa_platform")],
                   {"version": 3, "widgetType": "bar",
-                   "encodings": {"x": {"fieldName": "cpa_platform", "scale": {"type": "quantitative"}, "displayName": "Cost per lead", "format": USD2},
+                   "encodings": {"x": {"fieldName": "cpa_platform", "scale": {"type": "quantitative"}, "displayName": "Cost per lead", "format": MONEY2},
                                  "y": {"fieldName": "channel", "scale": {"type": "categorical", "sort": {"by": "x"}}, "displayName": "Channel"},
                                  "label": {"show": True}},
                    "frame": frame("Cost per lead by channel", "The cheapest leads are not the cheapest pipeline.")},
                   pos(0, 7, 6, 6)),
             chart("channel-trap-value", "ds_channel", [field("channel"), field("value_per_dollar"), field("cpa_platform")],
                   {"version": 3, "widgetType": "bar",
-                   "encodings": {"x": {"fieldName": "value_per_dollar", "scale": {"type": "quantitative"}, "displayName": "Pipeline per dollar", "format": NUM2},
+                   "encodings": {"x": {"fieldName": "value_per_dollar", "scale": {"type": "quantitative"}, "displayName": "Pipeline per unit of spend", "format": NUM2},
                                  "y": {"fieldName": "channel", "scale": {"type": "categorical"}, "displayName": "Channel"},
                                  "label": {"show": True}},
-                   "frame": frame("Pipeline per dollar by channel", "The cheapest leads are not the cheapest pipeline.")},
+                   "frame": frame("Pipeline per unit of spend by channel", "The cheapest leads are not the cheapest pipeline.")},
                   pos(6, 7, 6, 6), orders=[{"direction": "ASC", "expression": "`cpa_platform`"}]),
             chart("swing-scatter", "ds_campaigns", [field("cpa_rank_platform"), field("value_rank"), field("verdict_value"), field("spend"), field("campaign_id")],
                   {"version": 3, "widgetType": "scatter",
                    "encodings": {"x": {"fieldName": "cpa_rank_platform", "scale": {"type": "quantitative"}, "displayName": "Rank on cost per lead (1 = cheapest)"},
-                                 "y": {"fieldName": "value_rank", "scale": {"type": "quantitative"}, "displayName": "Rank on pipeline per dollar (1 = most)"},
+                                 "y": {"fieldName": "value_rank", "scale": {"type": "quantitative"}, "displayName": "Rank on pipeline per unit of spend (1 = most)"},
                                  "color": {"fieldName": "verdict_value", "scale": {"type": "categorical", "mappings": VERDICT_VALUE_COLORS}, "displayName": "Quartile change"},
                                  "size": {"fieldName": "spend", "scale": {"type": "quantitative"}, "displayName": "Spend"},
                                  "extra": [{"fieldName": "campaign_id", "displayName": "Campaign"}]},
-                   "frame": frame("Same campaigns, two rankings", "Red = looks better on lead count than on pipeline per dollar.")},
+                   "frame": frame("Same campaigns, two rankings", "Red = looks better on lead count than on pipeline per unit of spend.")},
                   pos(0, 13, 7, 7)),
             chart("weekly-share", "ds_weekly_share", [field("week"), field("booked_share"), field("maturity")],
                   {"version": 3, "widgetType": "line",
@@ -268,14 +310,15 @@ ORDER BY world, plan"""
                                                 "Synthetic data. 1.0 = the best possible plan under the hidden curve. Below 0 = worse than today.")},
                                 pos(0, y, 12, 7)))
             y += 7
-        layout += [place(campaign_table, pos(0, y, 12, 8)), place(footer, pos(0, y + 8, 12, 2))]
+        layout += [place(campaign_table, pos(0, y, 12, 8)), place(readiness, pos(0, y + 8, 6, 7)), place(unmatched, pos(6, y + 8, 6, 7)),
+                   place(footer, pos(0, y + 15, 12, 2))]
     else:
         layout = [
             text("header", header, pos(0, 0, 12, 3)),
-            counter("kpi-cpa", "Booked CPA today", "cpa_booked", USD2, pos(0, 3, 3, 3), "Spend / booked conversions"),
+            counter("kpi-cpa", "Booked CPA today", "cpa_booked", MONEY2, pos(0, 3, 3, 3), "Spend / booked conversions"),
             counter("kpi-booked-share", "Platform conversions that show up in the books", "booked_share", PCT0, pos(3, 3, 3, 3),
                     "Booked / platform-reported conversions"),
-            counter("kpi-marginal", "Model price of the next 10%, per booked conversion", "marginal_cpa_next_10pct", USD2, pos(6, 3, 3, 3),
+            counter("kpi-marginal", "Model price of the next 10%, per booked conversion", "marginal_cpa_next_10pct", MONEY2, pos(6, 3, 3, 3),
                     "Assumed curve, b = 0.5. Not a measurement."),
             place(loss_counter, pos(9, 3, 3, 3)),
             chart("channel-share", "ds_channel", [field("channel"), field("booked_share"), field("cpa_platform"), field("cpa_booked")],
@@ -305,7 +348,7 @@ ORDER BY world, plan"""
                   pos(0, 12, 7, 7)),
             chart("swing-bar", "ds_verdict", [field("verdict"), field("spend"), field("campaigns")],
                   {"version": 3, "widgetType": "bar",
-                   "encodings": {"x": {"fieldName": "spend", "scale": {"type": "quantitative"}, "displayName": "Spend", "format": USD0},
+                   "encodings": {"x": {"fieldName": "spend", "scale": {"type": "quantitative"}, "displayName": "Spend", "format": MONEY0},
                                  "y": {"fieldName": "verdict", "scale": {"type": "categorical"}, "displayName": "CPA quartile, platform vs books"},
                                  "color": {"fieldName": "verdict", "scale": {"type": "categorical", "mappings": VERDICT_COLORS}},
                                  "label": {"show": True},
@@ -316,7 +359,9 @@ ORDER BY world, plan"""
             place(rebalance, pos(6, 19, 6, 6)),
             place(brief, pos(0, 25, 12, 10)),
             place(campaign_table, pos(0, 35, 12, 8)),
-            place(footer, pos(0, 43, 12, 2)),
+            place(readiness, pos(0, 43, 6, 7)),
+            place(unmatched, pos(6, 43, 6, 7)),
+            place(footer, pos(0, 50, 12, 2)),
         ]
 
     datasets = [
@@ -325,6 +370,8 @@ ORDER BY world, plan"""
         {"name": "ds_scenarios", "displayName": "Next 10% scenarios", "queryLines": lines(scen_sql)},
         {"name": "ds_channel", "displayName": "Reconciliation by channel", "queryLines": lines(channel_sql)},
         {"name": "ds_brief", "displayName": "Decision brief", "queryLines": lines(brief_sql)},
+        {"name": "ds_readiness", "displayName": "Input checks", "queryLines": lines(readiness_sql)},
+        {"name": "ds_unmatched", "displayName": "Unmatched campaigns", "queryLines": lines(unmatched_sql)},
     ]
     if value:
         datasets.append({"name": "ds_weekly_share", "displayName": "Lead-to-opportunity share by week", "queryLines": lines(weekly_share_sql)})
@@ -352,8 +399,10 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--dataset", choices=sorted(DATASETS), default="custom")
     ap.add_argument("--primary", choices=["value", "booked"], default=None)
+    ap.add_argument("--currency", default=None, help="ISO 4217 code, or none for plain numbers")
     ap.add_argument("--sql", action="store_true")
     a = ap.parse_args()
+    set_currency(a.currency or DATASETS[a.dataset]["currency"])
     d = build(a.dataset, a.primary or DATASETS[a.dataset]["primary"])
     if a.sql:
         for ds in d["datasets"]:
