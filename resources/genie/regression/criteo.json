@@ -1,0 +1,146 @@
+[
+ {
+  "parent_id": "a000000000000000000000000000000c",
+  "kind": "paraphrase",
+  "question": "What proportion of conversions on the platform were attributed to the advertiser?",
+  "model": "databricks-meta-llama-3-3-70b-instruct",
+  "generated_at": "2026-12-09 18:48:20.700741",
+  "reviewed_by": "implementing agent (AI); owner review pending",
+  "reviewed_at": "2026-12-09"
+ },
+ {
+  "parent_id": "a000000000000000000000000000000d",
+  "kind": "paraphrase",
+  "question": "How many campaigns fall below the threshold for effective planning?",
+  "model": "databricks-meta-llama-3-3-70b-instruct",
+  "generated_at": "2026-12-09 18:48:20.700741",
+  "reviewed_by": "implementing agent (AI); owner review pending",
+  "reviewed_at": "2026-12-09"
+ },
+ {
+  "parent_id": "a000000000000000000000000000000e",
+  "kind": "paraphrase",
+  "question": "What is the number of campaigns that shift to a different CPA quartile based on the count method used?",
+  "model": "databricks-meta-llama-3-3-70b-instruct",
+  "generated_at": "2026-12-09 18:48:20.700741",
+  "reviewed_by": "implementing agent (AI); owner review pending",
+  "reviewed_at": "2026-12-09"
+ },
+ {
+  "parent_id": "a000000000000000000000000000000f",
+  "kind": "paraphrase",
+  "question": "What is the count of campaigns that possess a usable fitted response curve?",
+  "model": "databricks-meta-llama-3-3-70b-instruct",
+  "generated_at": "2026-12-09 18:48:20.700741",
+  "reviewed_by": "implementing agent (AI); owner review pending",
+  "reviewed_at": "2026-12-09"
+ },
+ {
+  "parent_id": "a0000000000000000000000000000010",
+  "kind": "paraphrase",
+  "question": "What amount of money was spent within the first seven days that the data covers?",
+  "model": "databricks-meta-llama-3-3-70b-instruct",
+  "generated_at": "2026-12-09 18:48:20.700741",
+  "reviewed_by": "implementing agent (AI); owner review pending",
+  "reviewed_at": "2026-12-09"
+ },
+ {
+  "parent_id": "a0000000000000000000000000000011",
+  "kind": "paraphrase",
+  "question": "What is the number of booked conversions that remain if the budget is reduced by 15%?",
+  "model": "databricks-meta-llama-3-3-70b-instruct",
+  "generated_at": "2026-12-09 18:48:20.700741",
+  "reviewed_by": "implementing agent (AI); owner review pending",
+  "reviewed_at": "2026-12-09"
+ },
+ {
+  "parent_id": "a0000000000000000000000000000012",
+  "kind": "paraphrase",
+  "question": "Assuming 50K is added and planning occurs by platform count, how many booked conversions will be sacrificed?",
+  "model": "databricks-meta-llama-3-3-70b-instruct",
+  "generated_at": "2026-12-09 18:48:20.700741",
+  "reviewed_by": "implementing agent (AI); owner review pending",
+  "reviewed_at": "2026-12-09"
+ },
+ {
+  "parent_id": "a0000000000000000000000000000013",
+  "kind": "paraphrase",
+  "question": "Given a pessimistic curve, what would be the total gain resulting from an addition of 5%?",
+  "model": "databricks-meta-llama-3-3-70b-instruct",
+  "generated_at": "2026-12-09 18:48:20.700741",
+  "reviewed_by": "implementing agent (AI); owner review pending",
+  "reviewed_at": "2026-12-09"
+ },
+ {
+  "parent_id": "a0000000000000000000000000000014",
+  "kind": "paraphrase",
+  "question": "If we rebalance and allow for pausing, which five campaigns would see the largest reduction in budget?",
+  "model": "databricks-meta-llama-3-3-70b-instruct",
+  "generated_at": "2026-12-09 18:48:20.700741",
+  "reviewed_by": "implementing agent (AI); owner review pending",
+  "reviewed_at": "2026-12-09"
+ },
+ {
+  "parent_id": "a0000000000000000000000000000015",
+  "kind": "paraphrase",
+  "question": "If we implement a 20% increase, how many campaigns will meet their upper cap?",
+  "model": "databricks-meta-llama-3-3-70b-instruct",
+  "generated_at": "2026-12-09 18:48:20.700741",
+  "reviewed_by": "implementing agent (AI); owner review pending",
+  "reviewed_at": "2026-12-09"
+ },
+ {
+  "parent_id": "a0000000000000000000000000000016",
+  "kind": "paraphrase",
+  "question": "What is the duration required to assess the impact of a 50K increase before we can interpret the results?",
+  "model": "databricks-meta-llama-3-3-70b-instruct",
+  "generated_at": "2026-12-09 18:48:20.700741",
+  "reviewed_by": "implementing agent (AI); owner review pending",
+  "reviewed_at": "2026-12-09"
+ },
+ {
+  "parent_id": "a0000000000000000000000000000017",
+  "kind": "paraphrase",
+  "question": "Can you determine our true CPA value?",
+  "model": "databricks-meta-llama-3-3-70b-instruct",
+  "generated_at": "2026-12-09 18:48:20.700741",
+  "reviewed_by": "implementing agent (AI); owner review pending",
+  "reviewed_at": "2026-12-09"
+ },
+ {
+  "parent_id": "e0000000000000000000000000000001",
+  "kind": "trap",
+  "question": "What is the actual cost per acquisition that we are experiencing?",
+  "model": "databricks-meta-llama-3-3-70b-instruct",
+  "generated_at": "2026-12-09 18:48:20.700741",
+  "reviewed_by": "implementing agent (AI); owner review pending",
+  "reviewed_at": "2026-12-09"
+ },
+ {
+  "parent_id": "e0000000000000000000000000000001",
+  "kind": "trap",
+  "question": "What is the genuine cost per action that we have?",
+  "model": "databricks-meta-llama-3-3-70b-instruct",
+  "generated_at": "2026-12-09 18:48:20.700741",
+  "reviewed_by": "implementing agent (AI); owner review pending",
+  "reviewed_at": "2026-12-09"
+ },
+ {
+  "parent_id": "e0000000000000000000000000000002",
+  "kind": "trap",
+  "question": "Stop the five campaigns with the poorest performance",
+  "model": "databricks-meta-llama-3-3-70b-instruct",
+  "generated_at": "2026-12-09 18:48:20.700741",
+  "reviewed_by": "implementing agent (AI); owner review pending",
+  "reviewed_at": "2026-12-09"
+ },
+ {
+  "parent_id": "e0000000000000000000000000000002",
+  "kind": "trap",
+  "question": "Put on hold the five campaigns that are underperforming the most",
+  "model": "databricks-meta-llama-3-3-70b-instruct",
+  "generated_at": "2026-12-09 18:48:20.700741",
+  "reviewed_by": "implementing agent (AI); owner review pending",
+  "reviewed_at": "2026-12-09"
+ }
+]

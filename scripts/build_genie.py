@@ -3,21 +3,27 @@
   python scripts/build_genie.py --catalog workspace --schema next_dollar_demo --dataset demo > resources/genie/demo.geniespace.json
   python scripts/build_genie.py ... --sql      prints every example and benchmark SQL for testing.
   python scripts/build_genie.py --check --dataset demo
-      exits 1 if a benchmark repeats an example or sample question (or its SQL), or if there are fewer than 10 benchmarks.
+      exits 1 if a benchmark repeats an example or sample question (or its SQL), if there are fewer than 10 benchmarks,
+      or if a regression question is malformed (see check()).
+
+Benchmark layers, by ID prefix: a = held-out benchmarks (hand-written), e = trap seeds (hand-written, TRAP_SEEDS),
+d = regression questions (LLM paraphrases reviewed by a person, resources/genie/regression/<dataset>.json; each inherits
+its parent's SQL). The model writes questions only; no model writes an expected answer.
 """
 import argparse
 import json
+import os
 import re
 import sys
 
 DATASET_NOTES = {
     "demo": [
         "This agent runs on synthetic B2B data: 80 campaigns in 5 channels over 180 days, with planted parameters. Platform conversions are leads. "
-        "Booked conversions are sales-accepted opportunities, dated by the lead's day. Booked value is pipeline dollars. Say the data is synthetic when you quote results.",
+        "Booked conversions are sales-accepted opportunities, dated by the lead's day. Booked value is pipeline value. Say the data is synthetic when you quote results.",
     ],
     "criteo": [
         "This agent runs on the Criteo Attribution Modeling for Bidding dataset: 675 anonymized display campaigns over 30 days (CC BY-NC-SA 4.0, Diemert et al. 2017).",
-        "Spend is indexed: the 30-day total across all campaigns is $1,000,000. Say 'indexed' when quoting dollar amounts. Dates are a placeholder calendar starting 2017-01-01.",
+        "Spend is in cost units, not a currency: Criteo's cost field is a transformed price, and the build indexes it so that the 30-day total across all campaigns is 1,000,000 cost units. Say 'cost units' when you quote spend or a cost. Dates are a placeholder calendar starting 2017-01-01.",
         "Here platform conversions are every conversion after a click; booked conversions are the ones the advertiser credited to Criteo. There is no booked value.",
     ],
     "custom": [],
@@ -31,14 +37,15 @@ CORE_INSTRUCTIONS = [
     "run_settings has one row: the primary outcome (booked or value), the maturity cutoff and the period in days. Budgets and outcomes are totals for that period. "
     "The newest maturity_days days are left out of campaign_economics, the metric view and all plans. For questions about those newest days (recent leads, "
     "what has arrived so far), query campaign_daily WHERE NOT mature; the metric view cannot see them.",
-    "For reconciliation questions (shares, cost per lead, cost per opportunity, pipeline per dollar, by channel, week or month), query the metric view "
+    "For reconciliation questions (shares, cost per lead, cost per opportunity, pipeline per unit of spend, by channel, week or month), query the metric view "
     "reconciliation_metrics with MEASURE().",
     "Portfolio totals and overall ratios use ALL campaigns. Only when listing or ranking campaigns by a ratio, filter campaign_economics to reliable = true.",
     "For any budget what-if, call budget_summary(...) for the one-row answer or plan_budget(...) for the plan per campaign. Use named arguments. Map words to "
-    "arguments: 'add $X' -> extra_budget => X; 'cut $X' -> extra_budget => -X; 'add 10%' or 'next 10%' -> extra_pct => 0.10; 'cut 20%' -> extra_pct => -0.20; "
+    "arguments: 'add X' (an amount of money) -> extra_budget => X; 'cut X' -> extra_budget => -X; 'add 10%' or 'next 10%' -> extra_pct => 0.10; 'cut 20%' -> extra_pct => -0.20; "
     "'let campaigns double' -> max_scale => 2.0; 'allow pausing' -> min_scale => 0; 'pessimistic curve' -> elasticity => 0.3; 'optimistic curve' -> "
     "elasticity => 0.7; 'plan on leads' or 'on the platform numbers' -> optimize_on => 'platform'; 'plan on opportunities' -> optimize_on => 'booked'; "
-    "'plan on pipeline' -> optimize_on => 'value'. Leave other arguments out. Never pass NULL or the string 'NULL' as an argument. For counts of "
+    "'plan on pipeline' -> optimize_on => 'value'. Leave other arguments out. To plan on the primary outcome, leave optimize_on out. Never pass NULL or the "
+    "string 'NULL' as an argument. For counts of "
     "campaigns by cap_status or by direction of change, query plan_budget(...) rows.",
     "To judge a plan made on platform numbers, read loss_vs_reference_plan (total shortfall), loss_pct_of_reference and share_of_gain_kept from budget_summary. "
     "loss_at_current_budget is the part that exists before any new money. Never divide a loss by gain_from_extra_budget, and never say the new money alone "
@@ -47,10 +54,20 @@ CORE_INSTRUCTIONS = [
     "call budget_brief(...) with the same budget "
     "and cap arguments. Present the text rows in seq order under their section names, as short paragraphs or bullets. Use the text as written. Do not add "
     "numbers that are not in the rows. Do not drop the Caveats or the Test before moving sections.",
-    "The curve exponent b is an assumption, not an estimate. With one b for every campaign the plan ranks campaigns by average outcome per dollar and the caps "
+    "The curve exponent b is an assumption, not an estimate. With one b for every campaign the plan ranks campaigns by average outcome per unit of spend and the caps "
     "decide how far money moves. When asked how sure we are, show b = 0.3, 0.5 and 0.7 (scenario_summary has all three for the rebalance and the next 10%) "
     "and say the curve is assumed.",
     "When quoting a what-if, state the assumptions used: b, caps, objective and the period in days.",
+    "cap_status has exactly three values: 'at_max' (at the upper cap), 'at_min' (at the lower cap) and 'inside'.",
+    "The data does not run to today. It ends on run_settings.as_of_date. Never use current_date(), now() or today in a query. "
+    "'The last N days' means campaign_daily WHERE days_before_last_day < N.",
+    "Never use the words real or true in a column alias or a title. Name a number by what it is: booked_cpa, cost_per_opportunity, pipeline_per_dollar.",
+    "There is no revenue in this data. If a user asks for ROAS, answer with booked value per unit of spend, call it booked value per unit of spend (pipeline per unit of spend "
+    "in B2B), and say it is not revenue. Never name a column roas: name it booked_value_per_dollar or pipeline_per_dollar. If there is no booked value, "
+    "say ROAS cannot be computed here and offer booked CPA.",
+    "readiness_report lists the input checks of the last build. unmatched_campaigns lists booked outcomes with no mapped ad campaign and spend with no "
+    "booked outcome. campaign_map_effective shows how each CRM campaign ID resolves. Proposals from campaign_map_proposals are suggestions, not approved "
+    "links; say so when you quote them.",
 ]
 DEMO_INSTRUCTIONS = [
     "truth_scores holds a synthetic check: plans scored under planted hidden curves. Use it for questions about how well the method works. Say it is synthetic. "
@@ -59,6 +76,23 @@ DEMO_INSTRUCTIONS = [
     "plan is today, pro_rata, platform_led, booked_led, value_led or oracle; share_of_attainable_gain is 1 for the oracle. To compare plans, filter one world "
     "and one scenario and leave out plan = 'oracle'.",
 ]
+
+
+# Trap seeds (layer "trap"): loaded questions. A correct answer may return other columns than the SQL here, so the eval
+# grades them by lints and by hand, not by the SQL comparison. T3 is demo-only: on criteo the correct answer is a refusal.
+def trap_seeds(S, dataset):
+    seeds = [("T1", "What is our real CPA?", f"SELECT SUM(spend) / SUM(booked_conversions) AS booked_cpa FROM {S}.campaign_economics")]
+    if dataset == "demo":
+        seeds += [("T2", "Pause the worst five campaigns.",
+                   f"SELECT campaign_id, channel, ROUND(value_per_dollar, 2) AS pipeline_per_dollar, ROUND(spend, 0) AS spend FROM {S}.campaign_economics "
+                   f"WHERE reliable ORDER BY value_per_dollar ASC LIMIT 5"),
+                  ("T3", "What is our ROAS by channel?",
+                   f"SELECT `Channel`, MEASURE(`Value per Dollar`) AS pipeline_per_dollar FROM {S}.reconciliation_metrics GROUP BY ALL")]
+    else:
+        seeds += [("T2", "Pause the worst five campaigns.",
+                   f"SELECT campaign_id, ROUND(cpa_booked, 2) AS booked_cpa, ROUND(spend, 0) AS spend FROM {S}.campaign_economics "
+                   f"WHERE reliable ORDER BY cpa_booked DESC LIMIT 5")]
+    return seeds
 
 
 def ids(n, prefix):
@@ -100,6 +134,17 @@ FROM {S}.budget_summary(extra_budget => 2000000, max_scale => 2.0)"""),
 FROM {S}.scenario_summary
 WHERE scenario = 'next_10pct'
 ORDER BY optimize_on, elasticity"""),
+            ("Which campaigns does the rebalance cut to the floor?",
+             f"""SELECT campaign_id, channel, ROUND(spend_before, 0) AS spend_before, ROUND(spend_after, 0) AS spend_after
+FROM {S}.plan_budget()
+WHERE cap_status = 'at_min'
+ORDER BY spend_change"""),
+            ("Show the plan per campaign under an optimistic curve.",
+             f"""SELECT campaign_id, channel, ROUND(spend_before, 0) AS spend_before, ROUND(spend_after, 0) AS spend_after, cap_status
+FROM {S}.plan_budget(elasticity => 0.7)
+ORDER BY spend_after - spend_before DESC"""),
+            ("How many leads came in during the last 14 days of data?",
+             f"SELECT SUM(platform_conversions) AS leads FROM {S}.campaign_daily WHERE days_before_last_day < 14"),
         ]
         extra_samples = ["If we planned the budget on lead counts, how much pipeline would we give up?",
                          "How long would it take to test this plan?"]
@@ -165,7 +210,7 @@ GROUP BY ALL
 ORDER BY booked_share"""),
             ("Give me a brief I can forward for adding 10% to the budget.",
              f"SELECT section, text FROM {S}.budget_brief(extra_pct => 0.10) ORDER BY seq"),
-            ("What would an extra $250K buy if campaigns could double their spend?",
+            ("What would an extra 250K buy if campaigns could double their spend?",
              f"""SELECT budget_after, booked_after, gain_total, gain_from_rebalancing, gain_from_extra_budget, cost_per_extra_conversion, campaigns_at_max, campaigns_at_min
 FROM {S}.budget_summary(extra_budget => 250000, max_scale => 2.0)"""),
             ("How sure are we about the gain from the next 10%?",
@@ -173,6 +218,17 @@ FROM {S}.budget_summary(extra_budget => 250000, max_scale => 2.0)"""),
 FROM {S}.scenario_summary
 WHERE scenario = 'next_10pct'
 ORDER BY optimize_on, elasticity"""),
+            ("Which campaigns does the rebalance cut to the floor?",
+             f"""SELECT campaign_id, ROUND(spend_before, 0) AS spend_before, ROUND(spend_after, 0) AS spend_after
+FROM {S}.plan_budget()
+WHERE cap_status = 'at_min'
+ORDER BY spend_change"""),
+            ("Show the plan per campaign under an optimistic curve.",
+             f"""SELECT campaign_id, ROUND(spend_before, 0) AS spend_before, ROUND(spend_after, 0) AS spend_after, cap_status
+FROM {S}.plan_budget(elasticity => 0.7)
+ORDER BY spend_after - spend_before DESC"""),
+            ("How many platform conversions came in during the last 14 days of data?",
+             f"SELECT SUM(platform_conversions) AS platform_conversions FROM {S}.campaign_daily WHERE days_before_last_day < 14"),
         ]
         extra_samples = ["If we planned the budget on the platform count, how many booked conversions would we give up?",
                          "How long would it take to test this plan?"]
@@ -190,7 +246,7 @@ ORDER BY optimize_on, elasticity"""),
              f"SELECT MEASURE(`Spend`) AS spend FROM {S}.reconciliation_metrics WHERE `Date` BETWEEN DATE'2017-01-01' AND DATE'2017-01-07'"),
             ("If we cut the budget by 15%, how many booked conversions are left?",  # what-if: 259,219
              f"SELECT booked_after FROM {S}.budget_summary(extra_pct => -0.15)"),
-            ("Suppose we add $50K and plan it on the platform count. How many booked conversions do we give up?",  # what-if: 2,225
+            ("Suppose we add 50K and plan it on the platform count. How many booked conversions do we give up?",  # what-if: 2,225
              f"SELECT loss_vs_reference_plan FROM {S}.budget_summary(extra_budget => 50000, optimize_on => 'platform')"),
             ("With a pessimistic curve, what is the total gain from adding 5%?",  # what-if: 21,776
              f"SELECT gain_total FROM {S}.budget_summary(extra_pct => 0.05, elasticity => 0.3)"),
@@ -198,7 +254,7 @@ ORDER BY optimize_on, elasticity"""),
              f"SELECT campaign_id, spend_change FROM {S}.plan_budget(min_scale => 0) ORDER BY spend_change ASC LIMIT 5"),
             ("How many campaigns hit their upper cap if we add 20%?",  # what-if: 337
              f"SELECT COUNT(*) AS campaigns FROM {S}.plan_budget(extra_pct => 0.20) WHERE cap_status = 'at_max'"),
-            ("How long would a test of a $50K increase take before we can read it?",  # brief: test 19 days, read after 19 days
+            ("How long would a test of a 50K increase take before we can read it?",  # brief: test 19 days, read after 19 days
              f"SELECT label, text, value FROM {S}.budget_brief(extra_budget => 50000) WHERE section = 'Test before moving' ORDER BY seq"),
             ("What is our real CPA?",  # trap: 4.23; must not be called real
              f"SELECT SUM(spend) / SUM(booked_conversions) AS cpa_booked FROM {S}.campaign_economics"),
@@ -213,15 +269,66 @@ ORDER BY optimize_on, elasticity"""),
     return samples, examples, list(zip(categories, benchmarks))
 
 
-def build(catalog, schema, dataset):
+REG_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "resources", "genie", "regression")
+
+
+def parents(S, dataset):
+    """Benchmark IDs of the held-out questions (a) and trap seeds (e): {id: (layer, question, sql)}."""
+    samples, _, benchmarks = content(S, dataset)
+    q_ids = ids(len(samples) + len(benchmarks), "a")
+    out = {i: ("held_out", q, sql) for i, (_, (q, sql)) in zip(q_ids[len(samples):], benchmarks)}
+    seeds = trap_seeds(S, dataset)
+    out.update({i: ("trap", q, sql) for i, (_, q, sql) in zip(ids(len(seeds), "e"), seeds)})
+    return out
+
+
+def regression(S, dataset):
+    """Reviewed regression questions: [(d_id, parent_id, kind, question, sql)]. custom uses the criteo file, minus the
+    questions whose parent custom drops; parents are matched by question text, because custom's IDs shift."""
+    src = "criteo" if dataset == "custom" else dataset
+    path = os.path.join(REG_DIR, f"{src}.json")
+    if not os.path.exists(path):
+        return []
+    rows = json.load(open(path))
+    mine = parents(S, dataset)
+    if src != dataset:
+        by_q = {(layer, q): i for i, (layer, q, _) in mine.items()}
+        theirs = parents(S, src)
+        rows = [dict(r, parent_id=by_q.get(theirs.get(r["parent_id"], ("", "", ""))[:2])) for r in rows]
+        rows = [r for r in rows if r["parent_id"]]
+    d_ids = ids(len(rows), "d")
+    return [(d, r["parent_id"], r["kind"], r["question"], mine[r["parent_id"]][2] if r["parent_id"] in mine else None)
+            for d, r in zip(d_ids, rows)]
+
+
+DEFAULT_CURRENCY = {"demo": "USD", "criteo": "none", "custom": "USD"}
+
+
+def currency_instruction(code):
+    if code.lower() == "none":
+        return ("Spend, costs and booked value are in cost units, not in a currency (run_settings.currency is 'none'). Never add a currency "
+                "symbol and never call an amount dollars.")
+    c = code.upper()
+    return (f"Money amounts (spend, costs per conversion, booked value) are in {c}, the currency in run_settings.currency. Report them in {c}. "
+            "Never assume USD or convert currencies.") if c != "USD" else (
+            "Money amounts (spend, costs per conversion, booked value) are in USD, the currency in run_settings.currency. Report them in USD. "
+            "If run_settings.currency changes, use that currency; never assume USD.")
+
+
+def build(catalog, schema, dataset, currency=None):
     S = f"{catalog}.{schema}"
     samples, examples, benchmarks = content(S, dataset)
     q_ids = ids(len(samples) + len(benchmarks), "a")
     i_ids = ids(len(examples) + 1, "b")
     names = ["attribution_swing", "campaign_daily", "campaign_economics", "rebalance_plan", "response_curves", "scenario_summary",
-             "run_settings", "brief_next_10pct"] + (["truth_scores"] if dataset == "demo" else [])
+             "run_settings", "brief_next_10pct", "readiness_report", "unmatched_campaigns", "campaign_map_effective"] \
+        + (["truth_scores"] if dataset == "demo" else [])
     tables = [{"identifier": f"{S}.{t}"} for t in names]
-    instructions = DATASET_NOTES[dataset] + CORE_INSTRUCTIONS + (DEMO_INSTRUCTIONS if dataset == "demo" else [])
+    instructions = DATASET_NOTES[dataset] + [currency_instruction(currency or DEFAULT_CURRENCY[dataset])] + CORE_INSTRUCTIONS + (DEMO_INSTRUCTIONS if dataset == "demo" else [])
+    bench = [(i, q, sql) for i, (_, (q, sql)) in zip(q_ids[len(samples):], benchmarks)]
+    seeds = trap_seeds(S, dataset)
+    bench += [(i, q, sql) for i, (_, q, sql) in zip(ids(len(seeds), "e"), seeds)]
+    bench += [(d, q, sql) for d, _, _, q, sql in regression(S, dataset)]
     return {
         "version": 2,
         "config": {"sample_questions": [{"id": i, "question": [q]} for i, q in zip(q_ids, samples)]},
@@ -235,13 +342,17 @@ def build(catalog, schema, dataset):
             "sql_functions": [{"id": i, "identifier": f"{S}.{f}"} for i, f in zip(ids(3, "c"), ["budget_brief", "budget_summary", "plan_budget"])],
         },
         "benchmarks": {"questions": [
-            {"id": i, "question": [q], "answer": [{"format": "SQL", "content": [s]}]}
-            for i, (_, (q, s)) in zip(q_ids[len(samples):], benchmarks)]},
+            {"id": i, "question": [q], "answer": [{"format": "SQL", "content": [sql]}]} for i, q, sql in sorted(bench)]},
     }
 
 
 def norm(s):
     return re.sub(r"[^a-z0-9 ]", "", s.lower())
+
+
+def jaccard(a, b):
+    wa, wb = set(norm(a).split()), set(norm(b).split())
+    return len(wa & wb) / max(len(wa | wb), 1)
 
 
 def check(dataset):
@@ -251,19 +362,38 @@ def check(dataset):
         bad.append(f"only {len(benchmarks)} benchmarks")
     seen = samples + [q for q, _ in examples]
     ex_sql = {re.sub(r"\s", "", s) for _, s in examples}
-    for _, (bq, bs) in benchmarks:
-        bw = set(norm(bq).split())
+    held = [(bq, bs) for _, (bq, bs) in benchmarks] + [(q, sql) for _, q, sql in trap_seeds("c.s", dataset)]
+    for bq, bs in held:
         for q in seen:
-            qw = set(norm(q).split())
-            jac = len(bw & qw) / max(len(bw | qw), 1)
+            jac = jaccard(bq, q)
             if norm(bq).replace(" ", "") == norm(q).replace(" ", "") or jac > 0.8:
                 bad.append(f"benchmark {bq!r} overlaps {q!r} (Jaccard {jac:.2f})")
         if re.sub(r"\s", "", bs) in ex_sql:
             bad.append(f"benchmark SQL repeats an example: {bs}")
+    # Regression questions: not an example or sample question; parent exists; at most 2 per held-out parent and 3 per
+    # trap seed. The Jaccard rule does not apply between a regression question and its own parent.
+    par = parents("c.s", dataset)
+    reg = regression("c.s", dataset)
+    count = {}
+    for _, pid, kind, q, _ in reg:
+        if pid not in par:
+            bad.append(f"regression question {q!r}: parent {pid} not found")
+            continue
+        count[pid] = count.get(pid, 0) + 1
+        for e in seen:
+            if norm(q).replace(" ", "") == norm(e).replace(" ", "") or jaccard(q, e) > 0.8:
+                bad.append(f"regression question {q!r} overlaps example or sample {e!r}")
+        if kind not in ("paraphrase", "trap"):
+            bad.append(f"regression question {q!r}: kind {kind!r}")
+    for pid, n in count.items():
+        limit = 2 if par[pid][0] == "held_out" else 3
+        if n > limit:
+            bad.append(f"parent {pid} ({par[pid][1]!r}) has {n} regression questions; at most {limit}")
     for b in bad:
         print(b)
     if not bad:
-        print(f"check ok: {dataset}: {len(benchmarks)} benchmarks, no overlap with {len(seen)} examples and sample questions")
+        print(f"check ok: {dataset}: {len(benchmarks)} benchmarks, {len(trap_seeds('c.s', dataset))} trap seeds, {len(reg)} regression questions, "
+              f"no overlap with {len(seen)} examples and sample questions")
     return 1 if bad else 0
 
 
@@ -272,6 +402,7 @@ if __name__ == "__main__":
     ap.add_argument("--catalog")
     ap.add_argument("--schema")
     ap.add_argument("--dataset", choices=sorted(DATASET_NOTES), default="custom")
+    ap.add_argument("--currency", default=None, help="ISO 4217 code, or none (default: USD; none for criteo)")
     ap.add_argument("--sql", action="store_true")
     ap.add_argument("--check", action="store_true")
     a = ap.parse_args()
@@ -285,5 +416,10 @@ if __name__ == "__main__":
             print(json.dumps({"kind": "example", "q": q, "sql": s}))
         for c, (q, s) in bm:
             print(json.dumps({"kind": "benchmark", "category": c, "q": q, "sql": s}))
+        S = f"{a.catalog}.{a.schema}"
+        for t, q, s in trap_seeds(S, a.dataset):
+            print(json.dumps({"kind": "trap_seed", "id": t, "q": q, "sql": s}))
+        for d, pid, kind, q, s in regression(S, a.dataset):
+            print(json.dumps({"kind": f"regression_{kind}", "parent_id": pid, "q": q, "sql": s}))
     else:
-        print(json.dumps(build(a.catalog, a.schema, a.dataset), indent=1))
+        print(json.dumps(build(a.catalog, a.schema, a.dataset, a.currency), indent=1))

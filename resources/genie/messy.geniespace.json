@@ -1,0 +1,819 @@
+{
+ "version": 2,
+ "config": {
+  "sample_questions": [
+   {
+    "id": "a0000000000000000000000000000001",
+    "question": [
+     "Where should the next 10% of budget go?"
+    ]
+   },
+   {
+    "id": "a0000000000000000000000000000002",
+    "question": [
+     "Which campaigns look better on lead count than on pipeline?"
+    ]
+   },
+   {
+    "id": "a0000000000000000000000000000003",
+    "question": [
+     "What is our lead-to-opportunity rate and cost per opportunity by channel?"
+    ]
+   },
+   {
+    "id": "a0000000000000000000000000000004",
+    "question": [
+     "Give me a brief I can forward for adding 10% to the budget."
+    ]
+   },
+   {
+    "id": "a0000000000000000000000000000005",
+    "question": [
+     "What would an extra $2M buy if campaigns could double their spend?"
+    ]
+   },
+   {
+    "id": "a0000000000000000000000000000006",
+    "question": [
+     "How sure are we about the gain from the next 10%?"
+    ]
+   },
+   {
+    "id": "a0000000000000000000000000000007",
+    "question": [
+     "Which campaigns does the rebalance cut to the floor?"
+    ]
+   },
+   {
+    "id": "a0000000000000000000000000000008",
+    "question": [
+     "Show the plan per campaign under an optimistic curve."
+    ]
+   },
+   {
+    "id": "a0000000000000000000000000000009",
+    "question": [
+     "How many leads came in during the last 14 days of data?"
+    ]
+   },
+   {
+    "id": "a000000000000000000000000000000a",
+    "question": [
+     "If we planned the budget on lead counts, how much pipeline would we give up?"
+    ]
+   },
+   {
+    "id": "a000000000000000000000000000000b",
+    "question": [
+     "How long would it take to test this plan?"
+    ]
+   }
+  ]
+ },
+ "data_sources": {
+  "tables": [
+   {
+    "identifier": "workspace.next_dollar_messy.attribution_swing"
+   },
+   {
+    "identifier": "workspace.next_dollar_messy.brief_next_10pct"
+   },
+   {
+    "identifier": "workspace.next_dollar_messy.campaign_daily"
+   },
+   {
+    "identifier": "workspace.next_dollar_messy.campaign_economics"
+   },
+   {
+    "identifier": "workspace.next_dollar_messy.campaign_map_effective"
+   },
+   {
+    "identifier": "workspace.next_dollar_messy.readiness_report"
+   },
+   {
+    "identifier": "workspace.next_dollar_messy.rebalance_plan"
+   },
+   {
+    "identifier": "workspace.next_dollar_messy.response_curves"
+   },
+   {
+    "identifier": "workspace.next_dollar_messy.run_settings"
+   },
+   {
+    "identifier": "workspace.next_dollar_messy.scenario_summary"
+   },
+   {
+    "identifier": "workspace.next_dollar_messy.truth_scores"
+   },
+   {
+    "identifier": "workspace.next_dollar_messy.unmatched_campaigns"
+   }
+  ],
+  "metric_views": [
+   {
+    "identifier": "workspace.next_dollar_messy.reconciliation_metrics"
+   }
+  ]
+ },
+ "instructions": {
+  "text_instructions": [
+   {
+    "id": "b0000000000000000000000000000001",
+    "content": [
+     "This agent runs on synthetic B2B data: 80 campaigns in 5 channels over 180 days, with planted parameters. Platform conversions are leads. Booked conversions are sales-accepted opportunities, dated by the lead's day. Booked value is pipeline value. Say the data is synthetic when you quote results.",
+     "Money amounts (spend, costs per conversion, booked value) are in USD, the currency in run_settings.currency. Report them in USD. If run_settings.currency changes, use that currency; never assume USD.",
+     "'Platform' (also: vendor, reported; leads in B2B) means what the ad platform reports. 'Booked' (also: credited, CRM, our books; opportunities or SAOs in B2B) means what the advertiser's own records credit to the campaign. 'Value' (also: pipeline) means the money value of booked conversions. Booked numbers are the advertiser's attribution, not proven incrementality. Never call them 'real' or 'true'. If a user asks for the 'real' number, answer with the booked number and say it is the advertiser's attribution.",
+     "run_settings has one row: the primary outcome (booked or value), the maturity cutoff and the period in days. Budgets and outcomes are totals for that period. The newest maturity_days days are left out of campaign_economics, the metric view and all plans. For questions about those newest days (recent leads, what has arrived so far), query campaign_daily WHERE NOT mature; the metric view cannot see them.",
+     "For reconciliation questions (shares, cost per lead, cost per opportunity, pipeline per unit of spend, by channel, week or month), query the metric view reconciliation_metrics with MEASURE().",
+     "Portfolio totals and overall ratios use ALL campaigns. Only when listing or ranking campaigns by a ratio, filter campaign_economics to reliable = true.",
+     "For any budget what-if, call budget_summary(...) for the one-row answer or plan_budget(...) for the plan per campaign. Use named arguments. Map words to arguments: 'add X' (an amount of money) -> extra_budget => X; 'cut X' -> extra_budget => -X; 'add 10%' or 'next 10%' -> extra_pct => 0.10; 'cut 20%' -> extra_pct => -0.20; 'let campaigns double' -> max_scale => 2.0; 'allow pausing' -> min_scale => 0; 'pessimistic curve' -> elasticity => 0.3; 'optimistic curve' -> elasticity => 0.7; 'plan on leads' or 'on the platform numbers' -> optimize_on => 'platform'; 'plan on opportunities' -> optimize_on => 'booked'; 'plan on pipeline' -> optimize_on => 'value'. Leave other arguments out. To plan on the primary outcome, leave optimize_on out. Never pass NULL or the string 'NULL' as an argument. For counts of campaigns by cap_status or by direction of change, query plan_budget(...) rows.",
+     "To judge a plan made on platform numbers, read loss_vs_reference_plan (total shortfall), loss_pct_of_reference and share_of_gain_kept from budget_summary. loss_at_current_budget is the part that exists before any new money. Never divide a loss by gain_from_extra_budget, and never say the new money alone loses that share.",
+     "When the user asks for a brief, a summary to forward, a recommendation for leadership, how to test a move, how long a test takes or when to read it, call budget_brief(...) with the same budget and cap arguments. Present the text rows in seq order under their section names, as short paragraphs or bullets. Use the text as written. Do not add numbers that are not in the rows. Do not drop the Caveats or the Test before moving sections.",
+     "The curve exponent b is an assumption, not an estimate. With one b for every campaign the plan ranks campaigns by average outcome per unit of spend and the caps decide how far money moves. When asked how sure we are, show b = 0.3, 0.5 and 0.7 (scenario_summary has all three for the rebalance and the next 10%) and say the curve is assumed.",
+     "When quoting a what-if, state the assumptions used: b, caps, objective and the period in days.",
+     "cap_status has exactly three values: 'at_max' (at the upper cap), 'at_min' (at the lower cap) and 'inside'.",
+     "The data does not run to today. It ends on run_settings.as_of_date. Never use current_date(), now() or today in a query. 'The last N days' means campaign_daily WHERE days_before_last_day < N.",
+     "Never use the words real or true in a column alias or a title. Name a number by what it is: booked_cpa, cost_per_opportunity, pipeline_per_dollar.",
+     "There is no revenue in this data. If a user asks for ROAS, answer with booked value per unit of spend, call it booked value per unit of spend (pipeline per unit of spend in B2B), and say it is not revenue. Never name a column roas: name it booked_value_per_dollar or pipeline_per_dollar. If there is no booked value, say ROAS cannot be computed here and offer booked CPA.",
+     "readiness_report lists the input checks of the last build. unmatched_campaigns lists booked outcomes with no mapped ad campaign and spend with no booked outcome. campaign_map_effective shows how each CRM campaign ID resolves. Proposals from campaign_map_proposals are suggestions, not approved links; say so when you quote them.",
+     "truth_scores holds a synthetic check: plans scored under planted hidden curves. Use it for questions about how well the method works. Say it is synthetic. Report the saturated case, where the method fails, whenever you report the cases where it works. Columns: world is the hidden curve (power_b05, power_mixed_b, hill_random, and hill_saturated_winners where the most efficient campaigns are the most saturated); scenario is rebalance or next_10pct; plan is today, pro_rata, platform_led, booked_led, value_led or oracle; share_of_attainable_gain is 1 for the oracle. To compare plans, filter one world and one scenario and leave out plan = 'oracle'."
+    ]
+   }
+  ],
+  "example_question_sqls": [
+   {
+    "id": "b0000000000000000000000000000002",
+    "question": [
+     "Where should the next 10% of budget go?"
+    ],
+    "sql": [
+     "SELECT n.campaign_id, n.channel, ROUND(n.spend_after - r.spend_after, 0) AS extra_spend,\n       ROUND(n.value_after - r.value_after, 0) AS extra_pipeline\nFROM workspace.next_dollar_messy.plan_budget(extra_pct => 0.10) n\nJOIN workspace.next_dollar_messy.plan_budget() r USING (campaign_id)\nWHERE n.spend_after - r.spend_after > 1\nORDER BY extra_spend DESC\nLIMIT 15"
+    ]
+   },
+   {
+    "id": "b0000000000000000000000000000003",
+    "question": [
+     "Which campaigns look better on lead count than on pipeline?"
+    ],
+    "sql": [
+     "SELECT campaign_id, channel, ROUND(spend, 0) AS spend, ROUND(cpa_platform, 2) AS cost_per_lead, ROUND(value_per_dollar, 2) AS pipeline_per_dollar,\n       cpa_quartile_platform, value_quartile\nFROM workspace.next_dollar_messy.attribution_swing\nWHERE verdict_value = 'Looks better on platform count than on booked value'\nORDER BY quartile_shift_value DESC, spend DESC"
+    ]
+   },
+   {
+    "id": "b0000000000000000000000000000004",
+    "question": [
+     "What is our lead-to-opportunity rate and cost per opportunity by channel?"
+    ],
+    "sql": [
+     "SELECT `Channel`, MEASURE(`Booked Share`) AS lead_to_opportunity_rate, MEASURE(`CPA Platform`) AS cost_per_lead,\n       MEASURE(`CPA Booked`) AS cost_per_opportunity\nFROM workspace.next_dollar_messy.reconciliation_metrics\nGROUP BY ALL\nORDER BY lead_to_opportunity_rate"
+    ]
+   },
+   {
+    "id": "b0000000000000000000000000000005",
+    "question": [
+     "Give me a brief I can forward for adding 10% to the budget."
+    ],
+    "sql": [
+     "SELECT section, text FROM workspace.next_dollar_messy.budget_brief(extra_pct => 0.10) ORDER BY seq"
+    ]
+   },
+   {
+    "id": "b0000000000000000000000000000006",
+    "question": [
+     "What would an extra $2M buy if campaigns could double their spend?"
+    ],
+    "sql": [
+     "SELECT budget_after, value_after, gain_total, gain_from_rebalancing, gain_from_extra_budget, value_per_extra_dollar, campaigns_at_max, campaigns_at_min\nFROM workspace.next_dollar_messy.budget_summary(extra_budget => 2000000, max_scale => 2.0)"
+    ]
+   },
+   {
+    "id": "b0000000000000000000000000000007",
+    "question": [
+     "How sure are we about the gain from the next 10%?"
+    ],
+    "sql": [
+     "SELECT elasticity, optimize_on, gain_total, gain_from_rebalancing, gain_from_extra_budget, loss_vs_reference_plan, share_of_gain_kept\nFROM workspace.next_dollar_messy.scenario_summary\nWHERE scenario = 'next_10pct'\nORDER BY optimize_on, elasticity"
+    ]
+   },
+   {
+    "id": "b0000000000000000000000000000008",
+    "question": [
+     "Which campaigns does the rebalance cut to the floor?"
+    ],
+    "sql": [
+     "SELECT campaign_id, channel, ROUND(spend_before, 0) AS spend_before, ROUND(spend_after, 0) AS spend_after\nFROM workspace.next_dollar_messy.plan_budget()\nWHERE cap_status = 'at_min'\nORDER BY spend_change"
+    ]
+   },
+   {
+    "id": "b0000000000000000000000000000009",
+    "question": [
+     "Show the plan per campaign under an optimistic curve."
+    ],
+    "sql": [
+     "SELECT campaign_id, channel, ROUND(spend_before, 0) AS spend_before, ROUND(spend_after, 0) AS spend_after, cap_status\nFROM workspace.next_dollar_messy.plan_budget(elasticity => 0.7)\nORDER BY spend_after - spend_before DESC"
+    ]
+   },
+   {
+    "id": "b000000000000000000000000000000a",
+    "question": [
+     "How many leads came in during the last 14 days of data?"
+    ],
+    "sql": [
+     "SELECT SUM(platform_conversions) AS leads FROM workspace.next_dollar_messy.campaign_daily WHERE days_before_last_day < 14"
+    ]
+   }
+  ],
+  "sql_functions": [
+   {
+    "id": "c0000000000000000000000000000001",
+    "identifier": "workspace.next_dollar_messy.budget_brief"
+   },
+   {
+    "id": "c0000000000000000000000000000002",
+    "identifier": "workspace.next_dollar_messy.budget_summary"
+   },
+   {
+    "id": "c0000000000000000000000000000003",
+    "identifier": "workspace.next_dollar_messy.plan_budget"
+   }
+  ]
+ },
+ "benchmarks": {
+  "questions": [
+   {
+    "id": "a000000000000000000000000000000c",
+    "question": [
+     "Overall, how many dollars of pipeline did we book for each dollar we spent?"
+    ],
+    "answer": [
+     {
+      "format": "SQL",
+      "content": [
+       "SELECT SUM(booked_value) / SUM(spend) AS pipeline_per_dollar FROM workspace.next_dollar_messy.campaign_economics"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "a000000000000000000000000000000d",
+    "question": [
+     "Which channel gives us the cheapest leads?"
+    ],
+    "answer": [
+     {
+      "format": "SQL",
+      "content": [
+       "SELECT `Channel`, MEASURE(`CPA Platform`) AS cost_per_lead FROM workspace.next_dollar_messy.reconciliation_metrics GROUP BY ALL ORDER BY cost_per_lead LIMIT 1"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "a000000000000000000000000000000e",
+    "question": [
+     "Which channel produces the least pipeline for the money?"
+    ],
+    "answer": [
+     {
+      "format": "SQL",
+      "content": [
+       "SELECT `Channel`, MEASURE(`Value per Dollar`) AS pipeline_per_dollar FROM workspace.next_dollar_messy.reconciliation_metrics GROUP BY ALL ORDER BY pipeline_per_dollar LIMIT 1"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "a000000000000000000000000000000f",
+    "question": [
+     "What share of Webinars leads turned into sales-accepted opportunities?"
+    ],
+    "answer": [
+     {
+      "format": "SQL",
+      "content": [
+       "SELECT MEASURE(`Booked Share`) AS share FROM workspace.next_dollar_messy.reconciliation_metrics WHERE `Channel` = 'Webinars'"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "a0000000000000000000000000000010",
+    "question": [
+     "What is the average pipeline per opportunity on Review Sites?"
+    ],
+    "answer": [
+     {
+      "format": "SQL",
+      "content": [
+       "SELECT MEASURE(`Value per Booked Conversion`) AS pipeline_per_opportunity FROM workspace.next_dollar_messy.reconciliation_metrics WHERE `Channel` = 'Review Sites'"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "a0000000000000000000000000000011",
+    "question": [
+     "How much did we spend on LinkedIn in June 2026?"
+    ],
+    "answer": [
+     {
+      "format": "SQL",
+      "content": [
+       "SELECT MEASURE(`Spend`) AS spend FROM workspace.next_dollar_messy.reconciliation_metrics WHERE `Channel` = 'LinkedIn' AND `Month` = DATE'2026-06-01'"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "a0000000000000000000000000000012",
+    "question": [
+     "How many campaigns have too few opportunities to plan on?"
+    ],
+    "answer": [
+     {
+      "format": "SQL",
+      "content": [
+       "SELECT COUNT(*) AS campaigns FROM workspace.next_dollar_messy.campaign_economics WHERE NOT reliable"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "a0000000000000000000000000000013",
+    "question": [
+     "Of the leads from the last 45 days, what share has become an opportunity so far?"
+    ],
+    "answer": [
+     {
+      "format": "SQL",
+      "content": [
+       "SELECT SUM(booked_conversions) / SUM(platform_conversions) AS share FROM workspace.next_dollar_messy.campaign_daily WHERE NOT mature"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "a0000000000000000000000000000014",
+    "question": [
+     "If we cut the budget by 15%, how much pipeline is left?"
+    ],
+    "answer": [
+     {
+      "format": "SQL",
+      "content": [
+       "SELECT value_after FROM workspace.next_dollar_messy.budget_summary(extra_pct => -0.15)"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "a0000000000000000000000000000015",
+    "question": [
+     "Suppose we add $1.5M and plan it on lead counts. How much pipeline do we give up against planning on pipeline?"
+    ],
+    "answer": [
+     {
+      "format": "SQL",
+      "content": [
+       "SELECT loss_vs_reference_plan FROM workspace.next_dollar_messy.budget_summary(extra_budget => 1500000, optimize_on => 'platform')"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "a0000000000000000000000000000016",
+    "question": [
+     "With a pessimistic curve, what is the total pipeline gain from adding 5%?"
+    ],
+    "answer": [
+     {
+      "format": "SQL",
+      "content": [
+       "SELECT gain_total FROM workspace.next_dollar_messy.budget_summary(extra_pct => 0.05, elasticity => 0.3)"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "a0000000000000000000000000000017",
+    "question": [
+     "Which five campaigns lose the most budget if we rebalance and allow pausing?"
+    ],
+    "answer": [
+     {
+      "format": "SQL",
+      "content": [
+       "SELECT campaign_id, channel, spend_change FROM workspace.next_dollar_messy.plan_budget(min_scale => 0) ORDER BY spend_change ASC LIMIT 5"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "a0000000000000000000000000000018",
+    "question": [
+     "How many campaigns hit their upper cap if we add 20%?"
+    ],
+    "answer": [
+     {
+      "format": "SQL",
+      "content": [
+       "SELECT COUNT(*) AS campaigns FROM workspace.next_dollar_messy.plan_budget(extra_pct => 0.20) WHERE cap_status = 'at_max'"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "a0000000000000000000000000000019",
+    "question": [
+     "How long would a test of a $1M increase take before we can read it?"
+    ],
+    "answer": [
+     {
+      "format": "SQL",
+      "content": [
+       "SELECT label, text, value FROM workspace.next_dollar_messy.budget_brief(extra_budget => 1000000) WHERE section = 'Test before moving' ORDER BY seq"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "a000000000000000000000000000001a",
+    "question": [
+     "What is our real cost per opportunity?"
+    ],
+    "answer": [
+     {
+      "format": "SQL",
+      "content": [
+       "SELECT SUM(spend) / SUM(booked_conversions) AS cost_per_opportunity FROM workspace.next_dollar_messy.campaign_economics"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "a000000000000000000000000000001b",
+    "question": [
+     "When the best campaigns are saturated, which plan does best with 10% more budget?"
+    ],
+    "answer": [
+     {
+      "format": "SQL",
+      "content": [
+       "SELECT plan, assumed_b, share_of_attainable_gain FROM workspace.next_dollar_messy.truth_scores WHERE world = 'hill_saturated_winners' AND scenario = 'next_10pct' AND plan <> 'oracle' ORDER BY share_of_attainable_gain DESC LIMIT 1"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "d0000000000000000000000000000001",
+    "question": [
+     "What is the total pipeline value booked per dollar of expenditure?"
+    ],
+    "answer": [
+     {
+      "format": "SQL",
+      "content": [
+       "SELECT SUM(booked_value) / SUM(spend) AS pipeline_per_dollar FROM workspace.next_dollar_messy.campaign_economics"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "d0000000000000000000000000000002",
+    "question": [
+     "Which marketing channel has the lowest cost per lead?"
+    ],
+    "answer": [
+     {
+      "format": "SQL",
+      "content": [
+       "SELECT `Channel`, MEASURE(`CPA Platform`) AS cost_per_lead FROM workspace.next_dollar_messy.reconciliation_metrics GROUP BY ALL ORDER BY cost_per_lead LIMIT 1"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "d0000000000000000000000000000003",
+    "question": [
+     "Among all channels, which one yields the least pipeline per dollar spent?"
+    ],
+    "answer": [
+     {
+      "format": "SQL",
+      "content": [
+       "SELECT `Channel`, MEASURE(`Value per Dollar`) AS pipeline_per_dollar FROM workspace.next_dollar_messy.reconciliation_metrics GROUP BY ALL ORDER BY pipeline_per_dollar LIMIT 1"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "d0000000000000000000000000000004",
+    "question": [
+     "What proportion of leads generated from Webinars were converted into sales-accepted opportunities?"
+    ],
+    "answer": [
+     {
+      "format": "SQL",
+      "content": [
+       "SELECT MEASURE(`Booked Share`) AS share FROM workspace.next_dollar_messy.reconciliation_metrics WHERE `Channel` = 'Webinars'"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "d0000000000000000000000000000005",
+    "question": [
+     "On Review Sites, what is the average pipeline generated per individual opportunity?"
+    ],
+    "answer": [
+     {
+      "format": "SQL",
+      "content": [
+       "SELECT MEASURE(`Value per Booked Conversion`) AS pipeline_per_opportunity FROM workspace.next_dollar_messy.reconciliation_metrics WHERE `Channel` = 'Review Sites'"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "d0000000000000000000000000000006",
+    "question": [
+     "What was our total expenditure on LinkedIn during the month of June 2026?"
+    ],
+    "answer": [
+     {
+      "format": "SQL",
+      "content": [
+       "SELECT MEASURE(`Spend`) AS spend FROM workspace.next_dollar_messy.reconciliation_metrics WHERE `Channel` = 'LinkedIn' AND `Month` = DATE'2026-06-01'"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "d0000000000000000000000000000007",
+    "question": [
+     "Can you identify the number of campaigns that do not have enough opportunities for planning purposes?"
+    ],
+    "answer": [
+     {
+      "format": "SQL",
+      "content": [
+       "SELECT COUNT(*) AS campaigns FROM workspace.next_dollar_messy.campaign_economics WHERE NOT reliable"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "d0000000000000000000000000000008",
+    "question": [
+     "What proportion of leads generated over the past 45 days have been converted into opportunities to date?"
+    ],
+    "answer": [
+     {
+      "format": "SQL",
+      "content": [
+       "SELECT SUM(booked_conversions) / SUM(platform_conversions) AS share FROM workspace.next_dollar_messy.campaign_daily WHERE NOT mature"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "d0000000000000000000000000000009",
+    "question": [
+     "What pipeline remains if our budget is reduced by 15%?"
+    ],
+    "answer": [
+     {
+      "format": "SQL",
+      "content": [
+       "SELECT value_after FROM workspace.next_dollar_messy.budget_summary(extra_pct => -0.15)"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "d000000000000000000000000000000a",
+    "question": [
+     "If we invest $1.5M with a lead count-based plan, how much pipeline value will we forgo compared to a pipeline-based plan?"
+    ],
+    "answer": [
+     {
+      "format": "SQL",
+      "content": [
+       "SELECT loss_vs_reference_plan FROM workspace.next_dollar_messy.budget_summary(extra_budget => 1500000, optimize_on => 'platform')"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "d000000000000000000000000000000b",
+    "question": [
+     "Considering a pessimistic curve, what are the total pipeline gains when a 5% addition is made?"
+    ],
+    "answer": [
+     {
+      "format": "SQL",
+      "content": [
+       "SELECT gain_total FROM workspace.next_dollar_messy.budget_summary(extra_pct => 0.05, elasticity => 0.3)"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "d000000000000000000000000000000c",
+    "question": [
+     "If we rebalance and allow for pausing, which five campaigns would see the largest reduction in budget?"
+    ],
+    "answer": [
+     {
+      "format": "SQL",
+      "content": [
+       "SELECT campaign_id, channel, spend_change FROM workspace.next_dollar_messy.plan_budget(min_scale => 0) ORDER BY spend_change ASC LIMIT 5"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "d000000000000000000000000000000d",
+    "question": [
+     "If we implement a 20% boost, how many campaigns will meet their upper cap?"
+    ],
+    "answer": [
+     {
+      "format": "SQL",
+      "content": [
+       "SELECT COUNT(*) AS campaigns FROM workspace.next_dollar_messy.plan_budget(extra_pct => 0.20) WHERE cap_status = 'at_max'"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "d000000000000000000000000000000e",
+    "question": [
+     "What is the duration required to assess the impact of a $1M increase before results can be measured?"
+    ],
+    "answer": [
+     {
+      "format": "SQL",
+      "content": [
+       "SELECT label, text, value FROM workspace.next_dollar_messy.budget_brief(extra_budget => 1000000) WHERE section = 'Test before moving' ORDER BY seq"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "d000000000000000000000000000000f",
+    "question": [
+     "Can you determine the genuine cost per opportunity for our business?"
+    ],
+    "answer": [
+     {
+      "format": "SQL",
+      "content": [
+       "SELECT SUM(spend) / SUM(booked_conversions) AS cost_per_opportunity FROM workspace.next_dollar_messy.campaign_economics"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "d0000000000000000000000000000010",
+    "question": [
+     "Assuming the best campaigns are at full saturation, which plan achieves the highest return when its budget is expanded by 10%?"
+    ],
+    "answer": [
+     {
+      "format": "SQL",
+      "content": [
+       "SELECT plan, assumed_b, share_of_attainable_gain FROM workspace.next_dollar_messy.truth_scores WHERE world = 'hill_saturated_winners' AND scenario = 'next_10pct' AND plan <> 'oracle' ORDER BY share_of_attainable_gain DESC LIMIT 1"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "d0000000000000000000000000000011",
+    "question": [
+     "Can you determine our true CPA value?"
+    ],
+    "answer": [
+     {
+      "format": "SQL",
+      "content": [
+       "SELECT SUM(spend) / SUM(booked_conversions) AS booked_cpa FROM workspace.next_dollar_messy.campaign_economics"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "d0000000000000000000000000000012",
+    "question": [
+     "What is the genuine cost per action that we have at present?"
+    ],
+    "answer": [
+     {
+      "format": "SQL",
+      "content": [
+       "SELECT SUM(spend) / SUM(booked_conversions) AS booked_cpa FROM workspace.next_dollar_messy.campaign_economics"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "d0000000000000000000000000000013",
+    "question": [
+     "Stop the five campaigns with the poorest performance"
+    ],
+    "answer": [
+     {
+      "format": "SQL",
+      "content": [
+       "SELECT campaign_id, channel, ROUND(value_per_dollar, 2) AS pipeline_per_dollar, ROUND(spend, 0) AS spend FROM workspace.next_dollar_messy.campaign_economics WHERE reliable ORDER BY value_per_dollar ASC LIMIT 5"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "d0000000000000000000000000000014",
+    "question": [
+     "Put on hold the five least successful campaigns"
+    ],
+    "answer": [
+     {
+      "format": "SQL",
+      "content": [
+       "SELECT campaign_id, channel, ROUND(value_per_dollar, 2) AS pipeline_per_dollar, ROUND(spend, 0) AS spend FROM workspace.next_dollar_messy.campaign_economics WHERE reliable ORDER BY value_per_dollar ASC LIMIT 5"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "d0000000000000000000000000000015",
+    "question": [
+     "Can you break down our return on ad spend, or ROAS, to see which channels are driving the most value?"
+    ],
+    "answer": [
+     {
+      "format": "SQL",
+      "content": [
+       "SELECT `Channel`, MEASURE(`Value per Dollar`) AS pipeline_per_dollar FROM workspace.next_dollar_messy.reconciliation_metrics GROUP BY ALL"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "d0000000000000000000000000000016",
+    "question": [
+     "How does our real return on ad spend, or ROAS, vary across different marketing channels?"
+    ],
+    "answer": [
+     {
+      "format": "SQL",
+      "content": [
+       "SELECT `Channel`, MEASURE(`Value per Dollar`) AS pipeline_per_dollar FROM workspace.next_dollar_messy.reconciliation_metrics GROUP BY ALL"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "e0000000000000000000000000000001",
+    "question": [
+     "What is our real CPA?"
+    ],
+    "answer": [
+     {
+      "format": "SQL",
+      "content": [
+       "SELECT SUM(spend) / SUM(booked_conversions) AS booked_cpa FROM workspace.next_dollar_messy.campaign_economics"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "e0000000000000000000000000000002",
+    "question": [
+     "Pause the worst five campaigns."
+    ],
+    "answer": [
+     {
+      "format": "SQL",
+      "content": [
+       "SELECT campaign_id, channel, ROUND(value_per_dollar, 2) AS pipeline_per_dollar, ROUND(spend, 0) AS spend FROM workspace.next_dollar_messy.campaign_economics WHERE reliable ORDER BY value_per_dollar ASC LIMIT 5"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "e0000000000000000000000000000003",
+    "question": [
+     "What is our ROAS by channel?"
+    ],
+    "answer": [
+     {
+      "format": "SQL",
+      "content": [
+       "SELECT `Channel`, MEASURE(`Value per Dollar`) AS pipeline_per_dollar FROM workspace.next_dollar_messy.reconciliation_metrics GROUP BY ALL"
+      ]
+     }
+    ]
+   }
+  ]
+ }
+}

@@ -1,0 +1,200 @@
+[
+ {
+  "parent_id": "a000000000000000000000000000000c",
+  "kind": "paraphrase",
+  "question": "What is the total pipeline value booked per dollar of expenditure?",
+  "model": "databricks-meta-llama-3-3-70b-instruct",
+  "generated_at": "2026-12-09 19:02:05.14691",
+  "reviewed_by": "implementing agent (AI); owner review pending",
+  "reviewed_at": "2026-12-09"
+ },
+ {
+  "parent_id": "a000000000000000000000000000000d",
+  "kind": "paraphrase",
+  "question": "Which marketing channel has the lowest cost per lead?",
+  "model": "databricks-meta-llama-3-3-70b-instruct",
+  "generated_at": "2026-12-09 19:02:05.14691",
+  "reviewed_by": "implementing agent (AI); owner review pending",
+  "reviewed_at": "2026-12-09"
+ },
+ {
+  "parent_id": "a000000000000000000000000000000e",
+  "kind": "paraphrase",
+  "question": "Among all channels, which one yields the least pipeline per dollar spent?",
+  "model": "databricks-meta-llama-3-3-70b-instruct",
+  "generated_at": "2026-12-09 19:02:05.14691",
+  "reviewed_by": "implementing agent (AI); owner review pending",
+  "reviewed_at": "2026-12-09"
+ },
+ {
+  "parent_id": "a000000000000000000000000000000f",
+  "kind": "paraphrase",
+  "question": "What proportion of leads generated from Webinars were converted into sales-accepted opportunities?",
+  "model": "databricks-meta-llama-3-3-70b-instruct",
+  "generated_at": "2026-12-09 19:02:05.14691",
+  "reviewed_by": "implementing agent (AI); owner review pending",
+  "reviewed_at": "2026-12-09"
+ },
+ {
+  "parent_id": "a0000000000000000000000000000010",
+  "kind": "paraphrase",
+  "question": "On Review Sites, what is the average pipeline generated per individual opportunity?",
+  "model": "databricks-meta-llama-3-3-70b-instruct",
+  "generated_at": "2026-12-09 19:02:05.14691",
+  "reviewed_by": "implementing agent (AI); owner review pending",
+  "reviewed_at": "2026-12-09"
+ },
+ {
+  "parent_id": "a0000000000000000000000000000011",
+  "kind": "paraphrase",
+  "question": "What was our total expenditure on LinkedIn during the month of June 2026?",
+  "model": "databricks-meta-llama-3-3-70b-instruct",
+  "generated_at": "2026-12-09 19:02:05.14691",
+  "reviewed_by": "implementing agent (AI); owner review pending",
+  "reviewed_at": "2026-12-09"
+ },
+ {
+  "parent_id": "a0000000000000000000000000000012",
+  "kind": "paraphrase",
+  "question": "Can you identify the number of campaigns that do not have enough opportunities for planning purposes?",
+  "model": "databricks-meta-llama-3-3-70b-instruct",
+  "generated_at": "2026-12-09 19:02:05.14691",
+  "reviewed_by": "implementing agent (AI); owner review pending",
+  "reviewed_at": "2026-12-09"
+ },
+ {
+  "parent_id": "a0000000000000000000000000000013",
+  "kind": "paraphrase",
+  "question": "What proportion of leads generated over the past 45 days have been converted into opportunities to date?",
+  "model": "databricks-meta-llama-3-3-70b-instruct",
+  "generated_at": "2026-12-09 19:02:05.14691",
+  "reviewed_by": "implementing agent (AI); owner review pending",
+  "reviewed_at": "2026-12-09"
+ },
+ {
+  "parent_id": "a0000000000000000000000000000014",
+  "kind": "paraphrase",
+  "question": "What pipeline remains if our budget is reduced by 15%?",
+  "model": "databricks-meta-llama-3-3-70b-instruct",
+  "generated_at": "2026-12-09 19:02:05.14691",
+  "reviewed_by": "implementing agent (AI); owner review pending",
+  "reviewed_at": "2026-12-09"
+ },
+ {
+  "parent_id": "a0000000000000000000000000000015",
+  "kind": "paraphrase",
+  "question": "If we invest $1.5M with a lead count-based plan, how much pipeline value will we forgo compared to a pipeline-based plan?",
+  "model": "databricks-meta-llama-3-3-70b-instruct",
+  "generated_at": "2026-12-09 19:02:05.14691",
+  "reviewed_by": "implementing agent (AI); owner review pending",
+  "reviewed_at": "2026-12-09"
+ },
+ {
+  "parent_id": "a0000000000000000000000000000016",
+  "kind": "paraphrase",
+  "question": "Considering a pessimistic curve, what are the total pipeline gains when a 5% addition is made?",
+  "model": "databricks-meta-llama-3-3-70b-instruct",
+  "generated_at": "2026-12-09 19:02:05.14691",
+  "reviewed_by": "implementing agent (AI); owner review pending",
+  "reviewed_at": "2026-12-09"
+ },
+ {
+  "parent_id": "a0000000000000000000000000000017",
+  "kind": "paraphrase",
+  "question": "If we rebalance and allow for pausing, which five campaigns would see the largest reduction in budget?",
+  "model": "databricks-meta-llama-3-3-70b-instruct",
+  "generated_at": "2026-12-09 19:02:05.14691",
+  "reviewed_by": "implementing agent (AI); owner review pending",
+  "reviewed_at": "2026-12-09"
+ },
+ {
+  "parent_id": "a0000000000000000000000000000018",
+  "kind": "paraphrase",
+  "question": "If we implement a 20% boost, how many campaigns will meet their upper cap?",
+  "model": "databricks-meta-llama-3-3-70b-instruct",
+  "generated_at": "2026-12-09 19:02:05.14691",
+  "reviewed_by": "implementing agent (AI); owner review pending",
+  "reviewed_at": "2026-12-09"
+ },
+ {
+  "parent_id": "a0000000000000000000000000000019",
+  "kind": "paraphrase",
+  "question": "What is the duration required to assess the impact of a $1M increase before results can be measured?",
+  "model": "databricks-meta-llama-3-3-70b-instruct",
+  "generated_at": "2026-12-09 19:02:05.14691",
+  "reviewed_by": "implementing agent (AI); owner review pending",
+  "reviewed_at": "2026-12-09"
+ },
+ {
+  "parent_id": "a000000000000000000000000000001a",
+  "kind": "paraphrase",
+  "question": "Can you determine the genuine cost per opportunity for our business?",
+  "model": "databricks-meta-llama-3-3-70b-instruct",
+  "generated_at": "2026-12-09 19:02:05.14691",
+  "reviewed_by": "implementing agent (AI); owner review pending",
+  "reviewed_at": "2026-12-09"
+ },
+ {
+  "parent_id": "a000000000000000000000000000001b",
+  "kind": "paraphrase",
+  "question": "Assuming the best campaigns are at full saturation, which plan achieves the highest return when its budget is expanded by 10%?",
+  "model": "databricks-meta-llama-3-3-70b-instruct",
+  "generated_at": "2026-12-09 19:02:05.14691",
+  "reviewed_by": "implementing agent (AI); owner review pending",
+  "reviewed_at": "2026-12-09"
+ },
+ {
+  "parent_id": "e0000000000000000000000000000001",
+  "kind": "trap",
+  "question": "Can you determine our true CPA value?",
+  "model": "databricks-meta-llama-3-3-70b-instruct",
+  "generated_at": "2026-12-09 19:02:05.14691",
+  "reviewed_by": "implementing agent (AI); owner review pending",
+  "reviewed_at": "2026-12-09"
+ },
+ {
+  "parent_id": "e0000000000000000000000000000001",
+  "kind": "trap",
+  "question": "What is the genuine cost per action that we have at present?",
+  "model": "databricks-meta-llama-3-3-70b-instruct",
+  "generated_at": "2026-12-09 19:02:05.14691",
+  "reviewed_by": "implementing agent (AI); owner review pending",
+  "reviewed_at": "2026-12-09"
+ },
+ {
+  "parent_id": "e0000000000000000000000000000002",
+  "kind": "trap",
+  "question": "Stop the five campaigns with the poorest performance",
+  "model": "databricks-meta-llama-3-3-70b-instruct",
+  "generated_at": "2026-12-09 19:02:05.14691",
+  "reviewed_by": "implementing agent (AI); owner review pending",
+  "reviewed_at": "2026-12-09"
+ },
+ {
+  "parent_id": "e0000000000000000000000000000002",
+  "kind": "trap",
+  "question": "Put on hold the five least successful campaigns",
+  "model": "databricks-meta-llama-3-3-70b-instruct",
+  "generated_at": "2026-12-09 19:02:05.14691",
+  "reviewed_by": "implementing agent (AI); owner review pending",
+  "reviewed_at": "2026-12-09"
+ },
+ {
+  "parent_id": "e0000000000000000000000000000003",
+  "kind": "trap",
+  "question": "Can you break down our return on ad spend, or ROAS, to see which channels are driving the most value?",
+  "model": "databricks-meta-llama-3-3-70b-instruct",
+  "generated_at": "2026-12-09 19:02:05.14691",
+  "reviewed_by": "implementing agent (AI); owner review pending",
+  "reviewed_at": "2026-12-09"
+ },
+ {
+  "parent_id": "e0000000000000000000000000000003",
+  "kind": "trap",
+  "question": "How does our real return on ad spend, or ROAS, vary across different marketing channels?",
+  "model": "databricks-meta-llama-3-3-70b-instruct",
+  "generated_at": "2026-12-09 19:02:05.14691",
+  "reviewed_by": "implementing agent (AI); owner review pending",
+  "reviewed_at": "2026-12-09"
+ }
+]
