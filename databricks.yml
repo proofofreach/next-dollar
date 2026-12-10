@@ -1,8 +1,11 @@
-# Next dollar: reconcile platform-reported vs booked conversions, then ask Genie where the next dollar should go.
+# Next dollar: check that the inputs are fit to plan on, map CRM campaigns to ad campaigns, reconcile platform-reported vs
+# booked conversions, then ask Genie where the next dollar should go.
 #
 #   databricks bundle deploy -t demo          # synthetic B2B sample with planted answers (default)
 #   databricks bundle run next_dollar_build -t demo
-#   databricks bundle run next_dollar_verify -t demo   # full test and claims suite, on demand
+#   databricks bundle run next_dollar_verify -t demo   # full test and claims suite, AI proposals and the Genie eval, on demand
+#   databricks bundle run next_dollar_setup -t demo    # AI helpers only: mapping proposals, channel tags, setup drafts
+#   scripts/test_gate.sh                               # gate test: the messy target must fail at readiness_gate
 #
 # The Genie agent definition names tables by catalog.schema, so regenerate it if you change those variables:
 #   python scripts/build_genie.py --catalog <catalog> --schema <schema> --dataset demo > resources/genie/demo.geniespace.json
@@ -34,19 +37,113 @@ variables:
     default: sales-accepted opportunities
   value_label:
     description: Word for booked value in brief text.
-    default: pipeline dollars
+    default: pipeline value
+  currency:
+    description: 'ISO 4217 code of spend and booked value (one currency; nothing is converted), or none for unitless cost. Used in brief text. Regenerate the dashboard and Genie JSON with --currency if you change it.'
+    default: USD
   warehouse_id:
-    description: SQL warehouse for the dashboard and the Genie agent.
+    description: SQL warehouse for the build job, the alerts, the dashboard and the Genie agent.
     lookup:
       warehouse: Serverless Starter Warehouse
+  # Readiness gate thresholds (hard checks; see docs/readiness.md).
+  min_match_rate:
+    description: "Hard check: share of booked outcome (mature window) that maps to a spend campaign."
+    default: "0.80"
+  min_date_coverage:
+    description: "Hard check: share of days in the spend range that have spend."
+    default: "0.90"
+  min_period_days:
+    description: "Hard check: minimum mature window in days."
+    default: "28"
+  tieout_tolerance:
+    description: "Hard check: allowed relative gap against the CRM reference in readiness_reference, when one is supplied."
+    default: "0.02"
+  # Campaign map proposals (see docs/mapping.md).
+  map_review_threshold:
+    description: Mapping proposals below this confidence are stored but not suggested.
+    default: "0.60"
+  map_auto_approve_threshold:
+    description: "Empty = nothing is approved without a person. A number between 0.5 and 1 lets the proposal step approve top proposals at or above it."
+    default: ""
+  # AI helpers (see docs/ai-features.md). They run only in the setup and verify jobs, never in the build.
+  enable_ai:
+    description: '"false" skips every AI step.'
+    default: "true"
+  llm_endpoint:
+    description: Chat model endpoint for ai_query (setup agent, Genie regression questions).
+    default: databricks-meta-llama-3-3-70b-instruct
+  embedding_endpoint:
+    description: Embedding model endpoint for the optional Vector Search index.
+    default: databricks-gte-large-en
+  enable_vector_search:
+    description: '"true" adds Vector Search candidates to the mapping proposals. Needs scripts/setup_vector_search.sh first (docs/mapping.md).'
+    default: "false"
+  vector_search_endpoint:
+    description: Name of the one AI Search (Vector Search) endpoint to use or create.
+    default: next-dollar-vs
+  channel_list:
+    description: JSON array of channel labels that ai_classify chooses from for channel_tags.
+    default: '["Paid Search","Paid Social","Display","Video","Email","Content Syndication","Review Sites","Webinars","Events","Affiliate","Other"]'
+  setup_source_schema:
+    description: "catalog.schema whose tables the setup agent reads. Empty = skip the setup agent."
+    default: ""
+  setup_table_pattern:
+    description: LIKE pattern for the tables the setup agent reads.
+    default: "%"
+  sample_defects:
+    description: "Synthetic generator only: which planted defects to add. mapping (the demo) or all (the messy gate test)."
+    default: mapping
+  alert_pause_status:
+    description: "PAUSED (default) or UNPAUSED for the three SQL alerts."
+    default: PAUSED
+  genie_min_pass_rate:
+    description: The verify job fails when the Genie eval pass rate (held-out and regression questions) is below this.
+    default: "0.70"
+  # Reserved names. They are not job parameters and no file reads them.
+  premium_connectors:
+    description: Reserved for the premium tier. Not implemented. Setting it has no effect.
+    default: "false"
+  premium_app:
+    description: Reserved for the premium tier. Not implemented. Setting it has no effect.
+    default: "false"
+  premium_marketplace:
+    description: Reserved for the premium tier. Not implemented. Setting it has no effect.
+    default: "false"
 
 resources:
+  # The readiness gate: input checks as pipeline expectations. Hard checks use ON VIOLATION FAIL UPDATE, so a failed
+  # check fails the pipeline update, the readiness_gate task and the build job before gold runs. Only the build job
+  # starts it. Free Edition runs one pipeline of each type at a time: run one install at a time.
+  pipelines:
+    next_dollar_readiness:
+      name: next-dollar readiness (${bundle.target})
+      serverless: true
+      continuous: false
+      development: true
+      catalog: ${var.catalog}
+      schema: ${var.schema}
+      # A failed expectation must fail the update at once. Without this the pipeline retries the update.
+      configuration:
+        pipelines.numUpdateRetryAttempts: "0"
+      libraries:
+        - file: { path: ./src/readiness/pipeline/readiness.sql }
+      # Defaults for a manual run; the build job pushes its own parameter values down to the pipeline task.
+      parameters:
+        maturity_days: ${var.maturity_days}
+        primary_outcome: ${var.primary_outcome}
+        booked_label: ${var.booked_label}
+        value_label: ${var.value_label}
+        min_match_rate: ${var.min_match_rate}
+        min_date_coverage: ${var.min_date_coverage}
+        min_period_days: ${var.min_period_days}
+        tieout_tolerance: ${var.tieout_tolerance}
+
   jobs:
-    # Default install, as SQL file tasks on the SQL warehouse: inputs, model, planning functions, stored scenarios and
-    # brief (and truth scoring on demo), then a smoke test. Everything the dashboard and the Genie agent read is built
-    # here. Each target adds its own load_inputs task (see targets). The tasks form one chain on purpose: on a small
-    # warehouse, parallel SQL file tasks do not overlap; they queue, and a queued task starts 15-75 s after a slot
-    # frees, while a direct hand-off takes 2-4 s.
+    # Default install, as SQL file tasks on the SQL warehouse plus one pipeline task: inputs, campaign map, readiness gate,
+    # model, planning functions, stored scenarios and brief (and truth scoring on demo), then a smoke test. Everything
+    # the dashboard and the Genie agent read is built here. No task calls an AI function. Each target adds its own
+    # load_inputs task (see targets). The tasks form one chain on purpose: on a small warehouse, parallel SQL file tasks
+    # do not overlap; they queue, and a queued task starts 15-75 s after a slot frees, while a direct hand-off takes 2-4 s.
     next_dollar_build:
       name: next-dollar build (${bundle.target})
       parameters: &job_parameters
@@ -58,9 +155,33 @@ resources:
         - { name: platform_label, default: "${var.platform_label}" }
         - { name: booked_label, default: "${var.booked_label}" }
         - { name: value_label, default: "${var.value_label}" }
+        - { name: currency, default: "${var.currency}" }
+        - { name: min_match_rate, default: "${var.min_match_rate}" }
+        - { name: min_date_coverage, default: "${var.min_date_coverage}" }
+        - { name: min_period_days, default: "${var.min_period_days}" }
+        - { name: tieout_tolerance, default: "${var.tieout_tolerance}" }
+        - { name: map_review_threshold, default: "${var.map_review_threshold}" }
+        - { name: map_auto_approve_threshold, default: "${var.map_auto_approve_threshold}" }
+        - { name: enable_ai, default: "${var.enable_ai}" }
+        - { name: llm_endpoint, default: "${var.llm_endpoint}" }
+        - { name: embedding_endpoint, default: "${var.embedding_endpoint}" }
+        - { name: enable_vector_search, default: "${var.enable_vector_search}" }
+        - { name: vector_search_endpoint, default: "${var.vector_search_endpoint}" }
+        - { name: channel_list, default: "${var.channel_list}" }
+        - { name: setup_source_schema, default: "${var.setup_source_schema}" }
+        - { name: setup_table_pattern, default: "${var.setup_table_pattern}" }
+        - { name: sample_defects, default: "${var.sample_defects}" }
+        - { name: alert_pause_status, default: "${var.alert_pause_status}" }
+        - { name: genie_min_pass_rate, default: "${var.genie_min_pass_rate}" }
       tasks:
-        - task_key: gold
+        - task_key: mapping
           depends_on: [{ task_key: load_inputs }]
+          sql_task: { warehouse_id: "${var.warehouse_id}", file: { path: ./src/mapping/10_map.sql } }
+        - task_key: readiness_gate
+          depends_on: [{ task_key: mapping }]
+          pipeline_task: { pipeline_id: "${resources.pipelines.next_dollar_readiness.id}" }
+        - task_key: gold
+          depends_on: [{ task_key: readiness_gate }]
           sql_task: { warehouse_id: "${var.warehouse_id}", file: { path: ./src/core/20_gold.sql } }
         - task_key: metric_view
           depends_on: [{ task_key: gold }]
@@ -81,16 +202,96 @@ resources:
           depends_on: [{ task_key: response_fit }]
           sql_task: { warehouse_id: "${var.warehouse_id}", file: { path: ./src/tests/smoke.sql } }
 
-    # On demand (CI, maintainers): the full test and claims suite against the built tables.
+    # On demand: the AI helpers (mapping proposals, channel tags, setup drafts). Proposals only; nothing is applied.
+    #   databricks bundle run next_dollar_setup -t demo
+    next_dollar_setup:
+      name: next-dollar setup (${bundle.target})
+      parameters: *job_parameters
+      tasks:
+        - task_key: ai_proposals
+          max_retries: 0
+          disable_auto_optimization: true
+          notebook_task:
+            notebook_path: ./src/run_sql.py
+            base_parameters: { stage: ai_all }
+
+    # On demand (CI, maintainers): AI proposals, then the full test and claims suite against the built tables, then
+    # the Genie eval. Tasks do not retry: a failed test must fail the run once.
     #   databricks bundle run next_dollar_verify -t demo
     next_dollar_verify:
       name: next-dollar verify (${bundle.target})
       parameters: *job_parameters
       tasks:
+        - task_key: ai_proposals
+          max_retries: 0
+          disable_auto_optimization: true
+          notebook_task:
+            notebook_path: ./src/run_sql.py
+            base_parameters: { stage: ai_all }
         - task_key: run_tests
+          depends_on: [{ task_key: ai_proposals }]
+          max_retries: 0
+          disable_auto_optimization: true
           notebook_task:
             notebook_path: ./src/run_sql.py
             base_parameters: { stage: test }
+        - task_key: genie_eval
+          depends_on: [{ task_key: run_tests }]
+          max_retries: 0
+          disable_auto_optimization: true
+          notebook_task:
+            notebook_path: ./src/genie_regression.py
+            base_parameters: { mode: eval, target: "${bundle.target}" }
+
+  # Three SQL alerts, paused by default. Turn them on with --var alert_pause_status=UNPAUSED and add a subscriber.
+  # The thresholds are starting points, not findings. See docs/monitoring.md.
+  alerts:
+    match_rate_alert:
+      display_name: "Next dollar: booked match rate (${bundle.target})"
+      warehouse_id: ${var.warehouse_id}
+      query_text: |
+        select value as match_rate
+        from ${var.catalog}.${var.schema}.readiness_report
+        where check_id = 'booked_match_rate'
+      evaluation:
+        comparison_operator: LESS_THAN
+        source: { name: match_rate }
+        threshold: { value: { double_value: 0.90 } }
+        empty_result_state: OK
+      schedule: { quartz_cron_schedule: "0 0 7 * * ?", timezone_id: UTC, pause_status: "${var.alert_pause_status}" }
+    booked_share_drift_alert:
+      display_name: "Next dollar: booked share drift (${bundle.target})"
+      warehouse_id: ${var.warehouse_id}
+      query_text: |
+        with w as (
+          select `Week` as week, MEASURE(`Booked Conversions`) as booked, MEASURE(`Platform Conversions`) as platform
+          from ${var.catalog}.${var.schema}.reconciliation_metrics
+          group by all
+        ),
+        r as (select week, booked, platform, row_number() over (order by week desc) as k from w)
+        select abs((sum(booked) filter (where k <= 4) / sum(platform) filter (where k <= 4))
+                   / (sum(booked) filter (where k between 5 and 12) / sum(platform) filter (where k between 5 and 12)) - 1) as drift
+        from r
+      evaluation:
+        comparison_operator: GREATER_THAN
+        source: { name: drift }
+        threshold: { value: { double_value: 0.20 } }
+        empty_result_state: OK
+      schedule: { quartz_cron_schedule: "0 0 7 * * ?", timezone_id: UTC, pause_status: "${var.alert_pause_status}" }
+    pacing_alert:
+      display_name: "Next dollar: spend pacing (${bundle.target})"
+      warehouse_id: ${var.warehouse_id}
+      query_text: |
+        with d as (select date, sum(spend) as spend from ${var.catalog}.${var.schema}.campaign_daily group by all),
+        r as (select date, spend, datediff((select max(date) from d), date) as age from d)
+        select abs(sum(spend) filter (where age < 7) / (sum(spend) filter (where age between 7 and 34) / 4) - 1) as pacing_gap
+        from r
+      evaluation:
+        comparison_operator: GREATER_THAN
+        source: { name: pacing_gap }
+        threshold: { value: { double_value: 0.25 } }
+        empty_result_state: OK
+      schedule: { quartz_cron_schedule: "0 0 7 * * ?", timezone_id: UTC, pause_status: "${var.alert_pause_status}" }
 
   dashboards:
     next_dollar_dashboard:
@@ -128,6 +329,10 @@ targets:
           catalog_name: ${var.catalog}
           name: ${var.schema}
           comment: "Next dollar accelerator: synthetic B2B sample with planted answers"
+    variables:
+      channel_list: '["Paid Search","LinkedIn","Content Syndication","Review Sites","Webinars","Other"]'
+      setup_source_schema: workspace.next_dollar_demo
+      setup_table_pattern: raw_%
 
   criteo:
     # Case study on the Criteo Attribution Modeling for Bidding dataset (CC BY-NC-SA 4.0).
@@ -153,11 +358,13 @@ targets:
       platform_label: post-click conversions
       booked_label: credited conversions
       value_label: booked value
+      currency: none   # Criteo's cost field is a transformed price, not a currency (docs/data-notes.md)
+      channel_list: '["Display","Other"]'
 
   custom:
     # Your own data: create input_spend, input_platform_conversions and input_booked_conversions (tables or views)
     # in this schema first; see docs/input-contract.md. No synthetic data and no Criteo data is loaded.
-    # The schema is not bundle-managed, so bundle destroy never drops your input tables.
+    # The schema is not bundle-managed, so bundle destroy never drops your input tables or your campaign_map.
     resources:
       jobs:
         next_dollar_build:
@@ -172,3 +379,25 @@ targets:
       platform_label: platform conversions
       booked_label: booked conversions
       value_label: booked value
+
+  messy:
+    # Gate test: the synthetic sample with every planted defect. The build is expected to FAIL at readiness_gate.
+    # Run scripts/test_gate.sh, which deploys, runs, checks and destroys this target.
+    resources:
+      jobs:
+        next_dollar_build:
+          tasks:
+            - task_key: load_inputs
+              sql_task: { warehouse_id: "${var.warehouse_id}", file: { path: ./src/sample/generate_synthetic.sql } }
+      dashboards:
+        next_dollar_dashboard: { file_path: ./resources/dashboards/demo.lvdash.json }
+      schemas:
+        next_dollar_messy:
+          catalog_name: ${var.catalog}
+          name: ${var.schema}
+          comment: "Next dollar accelerator: gate test with planted defects"
+    variables:
+      schema: next_dollar_messy
+      dataset: demo
+      sample_defects: all
+      channel_list: '["Paid Search","LinkedIn","Content Syndication","Review Sites","Webinars","Other"]'
