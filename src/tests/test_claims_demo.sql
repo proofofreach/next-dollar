@@ -1,4 +1,4 @@
--- Claims test, demo: every number the README demo story and the truth tables (README, docs/truth-scoring.md) quote.
+-- Claims test, demo: every number the README demo story, docs/readiness.md and the truth tables (README, docs/truth-scoring.md) quote.
 -- Each row compares a table value with the literal the docs quote. If a doc number changes, change it here too.
 -- Tolerances: counts 0.5%; dollars per unit 0.01; pipeline 0.1M; shares 0.005; percents 0.05 points.
 -- Double-brace placeholders are job parameters; each becomes a SQL string literal. Tables are named relative to the schema set here.
@@ -24,6 +24,14 @@ with claims as (
   select 'other channels, lowest pipeline per dollar' as claim, cast((select min(v) from (select `Channel` c, MEASURE(`Value per Dollar`) v from reconciliation_metrics group by all) where c <> 'Content Syndication') as double) as measured, cast(16.83 as double) as quoted, cast(0.01 as double) as tol
   union all
   select 'other channels, highest pipeline per dollar' as claim, cast((select max(v) from (select `Channel` c, MEASURE(`Value per Dollar`) v from reconciliation_metrics group by all)) as double) as measured, cast(40.76 as double) as quoted, cast(0.01 as double) as tol
+  union all
+  select 'SAOs in the unmatched queue, mature window' as claim, cast((select sum(conversions) from input_booked_mapped where campaign_id is null and map_method is not null and date <= (select mature_through from run_settings)) as double) as measured, cast(270 as double) as quoted, cast(1.35 as double) as tol
+  union all
+  select 'CRM-only campaigns in the unmatched queue' as claim, cast((select count(*) from unmatched_campaigns where side = 'booked_no_spend') as double) as measured, cast(4 as double) as quoted, cast(0 as double) as tol
+  union all
+  select 'campaigns with a different CRM ID (seeded map rows)' as claim, cast((select count(*) from campaign_map where approved_by = 'demo_seed') as double) as measured, cast(16 as double) as quoted, cast(0 as double) as tol
+  union all
+  select 'booked match rate, pipeline value, mature window (%)' as claim, cast((select 100 * value from readiness_report where check_id = 'booked_match_rate') as double) as measured, cast(97.9 as double) as quoted, cast(0.05 as double) as tol
   union all
   select 'truth share hill_saturated_winners next_10pct platform_led b=0.5' as claim, cast((select share_of_attainable_gain from truth_scores where world = 'hill_saturated_winners' and scenario = 'next_10pct' and plan = 'platform_led' and assumed_b = 0.5) as double) as measured, cast(-0.13 as double) as quoted, cast(0.005 as double) as tol
   union all
