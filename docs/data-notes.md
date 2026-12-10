@@ -19,6 +19,10 @@ SHA256 `94ac7a465564349bc7ba008602211d5990a3c53cc133abc0aadef61ea2391a98` (match
 
 The dataset README says "45K conversions". The file has 435,810 distinct conversion IDs. Treat the README figure as wrong or stale, and use the file.
 
+## Cost units
+
+Criteo's `cost` is not money. The dataset page describes `cost` as "the price paid by Criteo for this display (disclaimer: not the real price, only a transformed version of it)", and `cpo` the same way ([Criteo AI Lab, Criteo Attribution Modeling for Bidding Dataset](https://ailab.criteo.com/criteo-attribution-modeling-bidding-dataset/), read 2026-12-10). The paper (Diemert et al. 2017, [arXiv:1707.06409](https://arxiv.org/abs/1707.06409)) gives no unit either. So the `criteo` target sets `currency: none`, the build indexes total spend to 1,000,000 cost units, and every cost in these notes, `docs/findings.md`, the dashboard and the Genie agent is in cost units, not dollars.
+
 ## What the fields mean in practice
 
 - `conversion = 1` appears only on clicked impressions. There is no view-through signal.

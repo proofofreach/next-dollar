@@ -21,7 +21,7 @@ The saturating curve is a Hill curve with slope 1: `v0 * (1 + kappa) * s / (kapp
 
 ## How the oracle works
 
-At the best plan, every campaign that is not on a cap has the same marginal pipeline per dollar. The SQL builds a grid of 4,001 marginal values per world and finds the two grid points whose total spend brackets the budget. It interpolates between the two allocations, so the plan is feasible and spends the budget. Tests S8 to S10 check feasibility, that no plan beats the oracle, and that marginal values inside the caps agree within 1%.
+At the best plan, every campaign that is not on a cap has the same marginal pipeline per unit of spend. The SQL builds a grid of 4,001 marginal values per world and finds the two grid points whose total spend brackets the budget. It interpolates between the two allocations, so the plan is feasible and spends the budget. Tests S8 to S10 check feasibility, that no plan beats the oracle, and that marginal values inside the caps agree within 1%.
 
 ## Results
 

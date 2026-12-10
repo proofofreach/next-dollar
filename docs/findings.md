@@ -2,13 +2,13 @@
 
 Source: the `criteo` bundle target (schema `workspace.next_dollar`). Every figure comes from `campaign_economics`, `attribution_swing`, `scenario_summary` or `response_curves`, and can be re-run with the functions, e.g. `budget_summary(0, 0.5, 1.5, 0.5, 'platform', 0.1)`. See `loss_vs_reference_plan` and `share_of_gain_kept`.
 
-Spend is indexed: the 31-day total across all 675 campaigns is $1M. Platform = every conversion after a click. Booked = conversions the advertiser credited to Criteo, which is the advertiser's attribution, not proven incrementality. Plans cover the 487 campaigns with at least 30 booked conversions ($941K of spend, average booked CPA $4.04). The central case is b = 0.5; b = 0.3 and 0.7 bracket it.
+Spend is in cost units, not a currency: Criteo's `cost` field is a transformed price ([data notes](data-notes.md#cost-units)). The build indexes it so the 31-day total across all 675 campaigns is 1M cost units. Platform = every conversion after a click. Booked = conversions the advertiser credited to Criteo, which is the advertiser's attribution, not proven incrementality. Plans cover the 487 campaigns with at least 30 booked conversions (941K cost units of spend, average booked CPA 4.04 cost units). The central case is b = 0.5; b = 0.3 and 0.7 bracket it.
 
 ## 1. The platform count and the books disagree at the margin
 
 - The advertiser credited 54% of post-click conversions (236,331 of 435,810).
 - Among the 487 planned campaigns the share ran from 30% (10th percentile) to 79% (90th). Across all 675 it ran from 25% to 77%.
-- 75 campaigns ($197K of spend) rank better on platform CPA than on booked CPA. 83 ($161K) rank worse.
+- 75 campaigns (197K cost units of spend) rank better on platform CPA than on booked CPA. 83 (161K) rank worse.
 - The two CPAs correlate at 0.90. 158 of 487 campaigns change CPA quartile; 12 move two or more quartiles.
 
 ## 2. Planning on the platform count costs under 1% here
@@ -19,7 +19,7 @@ An earlier version of this page said the next 10% bought 39% to 43% fewer booked
 
 ## 3. What the model says the next 10% costs
 
-At b = 0.5 the model prices the next 10% at $18.95 per booked conversion, against a $4.04 average ($31.29 at b = 0.3, $13.63 at b = 0.7). Most of this ratio is assumption. With one curve, every campaign's marginal cost is its average cost divided by b. The rest comes from the caps: 385 of 487 campaigns sit on a cap (302 at 150%, 83 at 50%), so new money goes to weaker campaigns. Treat the number as the model's price, not a measurement.
+At b = 0.5 the model prices the next 10% at 18.95 cost units per booked conversion, against a 4.04 average (31.29 at b = 0.3, 13.63 at b = 0.7). Most of this ratio is assumption. With one curve, every campaign's marginal cost is its average cost divided by b. The rest comes from the caps: 385 of 487 campaigns sit on a cap (302 at 150%, 83 at 50%), so new money goes to weaker campaigns. Treat the number as the model's price, not a measurement.
 
 ## 4. Response curves cannot be estimated from one month
 
