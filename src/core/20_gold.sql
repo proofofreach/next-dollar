@@ -11,10 +11,7 @@
 -- Double-brace placeholders are job parameters; each becomes a SQL string literal. Tables are named relative to the schema set here.
 use identifier({{catalog}} || '.' || {{schema}});
 
-create or replace table campaign_daily (
-  campaign_id, channel, date, spend, platform_conversions, booked_conversions, booked_value, mature,
-  days_before_last_day comment "0 = the last day in the data. Use this for 'the last N days', never today's date."
-)
+create or replace table campaign_daily
 comment 'One row per campaign per day: spend, platform-reported conversions, booked conversions and booked value. All days are kept; mature = false marks the newest maturity_days days, whose booked outcomes are not complete. days_before_last_day = 0 is the last day in the data. Booked outcomes are joined through the approved campaign map. Unmapped booked rows are left out and listed in unmatched_campaigns.'
 as
 with keys as (
@@ -42,6 +39,9 @@ left join s using (campaign_id, date)
 left join p using (campaign_id, date)
 left join b using (campaign_id, date);
 
+-- Column comments (Genie reads them). A CTAS column list cannot carry comments without types, so one alter per table.
+alter table campaign_daily alter column days_before_last_day comment "0 = the last day in the data. Use this for 'the last N days', never today's date.";
+
 create or replace table run_settings
 comment 'One row: the settings of this build. primary_outcome = what plans optimize and score on by default (booked or value). Budgets and outcomes everywhere are totals for the mature window: period_days days with spend, ending mature_through. The newest maturity_days days are left out. currency = the ISO 4217 code of spend and booked value, or none for unitless cost. primary_outcome_source and maturity_source say whether the value was set or detected (auto).'
 as
@@ -64,15 +64,7 @@ select
   m.primary_outcome_source, m.maturity_source
 from d cross join readiness_measures m;
 
-create or replace table campaign_economics (
-  campaign_id, channel, spend, platform_conversions, booked_conversions, booked_value, days,
-  booked_share comment 'Booked / platform-reported conversions. Below 1 means the platform claims more than the books show.',
-  cpa_platform, cpa_booked, value_per_dollar, value_per_booked, reliable, cpa_quartile_platform,
-  cpa_quartile_booked comment '1 = cheapest quarter of reliable campaigns on booked CPA, 4 = most expensive.',
-  cpa_rank_platform, cpa_rank_booked,
-  value_quartile comment '1 = quarter of reliable campaigns with the most booked value per unit of spend, 4 = the least. NULL when there is no booked value.',
-  value_rank
-)
+create or replace table campaign_economics
 comment 'One row per campaign, totals over the mature window in run_settings (the newest maturity_days days are left out). cpa_platform uses platform-reported conversions; cpa_booked uses booked conversions; value_per_dollar uses booked value. reliable = at least 30 booked conversions; rankings and plans use reliable campaigns only.'
 as
 with a as (
@@ -104,6 +96,11 @@ select m.* except (has_value),
   case when reliable and has_value then rank()   over (partition by reliable order by value_per_dollar desc) end as value_rank
 from m;
 
+
+alter table campaign_economics alter column
+  booked_share comment 'Booked / platform-reported conversions. Below 1 means the platform claims more than the books show.',
+  cpa_quartile_booked comment '1 = cheapest quarter of reliable campaigns on booked CPA, 4 = most expensive.',
+  value_quartile comment '1 = quarter of reliable campaigns with the most booked value per unit of spend, 4 = the least. NULL when there is no booked value.';
 
 create or replace view attribution_swing
 comment 'Reliable campaigns ranked two ways: on the platform count and on the books (booked CPA, and booked value per unit of spend when there is value). Mature window only.'

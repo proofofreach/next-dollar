@@ -32,7 +32,8 @@ v=$(databricks --version | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1)
 ME=$(databricks current-user me -o json 2>/dev/null) \
   || die "databricks current-user me failed. Run: databricks auth login, or set DATABRICKS_CONFIG_PROFILE to the right profile."
 USER_NAME=$(jq -r .userName <<<"$ME")
-HOST=$(databricks auth describe -o json 2>/dev/null | jq -r '.details.host // .host // empty' || true)
+# The host, from the environment or the profile in ~/.databrickscfg (no extra CLI call).
+HOST="${DATABRICKS_HOST:-$(awk -v p="[${DATABRICKS_CONFIG_PROFILE:-DEFAULT}]" '$0 == p {f=1; next} /^\[/ {f=0} f && $1 == "host" {print $3; exit}' ~/.databrickscfg 2>/dev/null || true)}"
 echo "Workspace ${HOST:-?} as $USER_NAME (profile ${DATABRICKS_CONFIG_PROFILE:-DEFAULT}), target $TARGET"
 [[ "$TARGET" == messy ]] && echo "Target messy: the build is expected to fail at readiness_gate."
 
@@ -128,7 +129,7 @@ if [[ $GENIE_LATER == 1 ]]; then
 fi
 
 # --- Next steps. --------------------------------------------------------------------------------------------------
-ROOT=$(jq -r '.workspace.file_path' <<<"$SUM")
+ROOT=$(jq -r '.workspace.file_path' <<<"$SUM" | sed 's#^/Workspace##')
 BASE=$(jq -r '.resources.jobs.next_dollar_build.url' <<<"$SUM" | sed -E 's#(https://[^/]+)/.*#\1#')
 echo "=== done in ${SECONDS}s ==="
 echo "Start here: $BASE/#workspace$ROOT/00_start_here"
