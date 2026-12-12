@@ -56,5 +56,37 @@ for t in demo criteo custom messy loop; do
 done
 for t in demo criteo custom messy loop; do scripts/generate.sh "$t" >/dev/null; done
 
+# 9. Docs: every relative link and image path in README.md and docs/*.md exists (a missing screenshot only warns);
+#    README.md has at most 120 lines, the first install command in its first 25 lines, and no table longer than 6 rows.
+out=$(python3 - <<'PY'
+import os, re, sys
+bad, warn = [], []
+for f in ["README.md"] + sorted("docs/" + x for x in os.listdir("docs") if x.endswith(".md")):
+    base = os.path.dirname(f)
+    text = re.sub(r"```.*?```", "", open(f).read(), flags=re.S)
+    for m in re.finditer(r"!?\[[^\]]*\]\(([^)\s]+)\)", text):
+        t = m.group(1).split("#")[0]
+        if not t or re.match(r"^[a-z]+:", t):
+            continue
+        p = os.path.normpath(os.path.join(base, t))
+        if not os.path.exists(p):
+            (warn if "screenshots/" in p else bad).append(f"{f}: {m.group(1)}")
+r = open("README.md").read().split("\n")
+if len(r) > 120: bad.append(f"README.md has {len(r)} lines (max 120)")
+if not any("scripts/install.sh" in l for l in r[:25]): bad.append("README.md: no install command in the first 25 lines")
+rows = 0
+for l in r + [""]:
+    if l.startswith("|"):
+        rows += 1
+    else:
+        if rows - 2 > 6: bad.append(f"README.md: a table has {rows - 2} rows (max 6)")
+        rows = 0
+for w in warn: print("WARN missing screenshot (owner adds it): " + w)
+for b in bad: print("BAD " + b)
+sys.exit(1 if bad else 0)
+PY
+) && ok "docs links resolve; README shape ($(wc -l < README.md | tr -d ' ') lines)" || bad "docs links or README shape"
+[[ -n "$out" ]] && echo "$out"
+
 [[ $fail -eq 0 ]] && echo "check_static: all checks pass" || echo "check_static: FAILED"
 exit $fail

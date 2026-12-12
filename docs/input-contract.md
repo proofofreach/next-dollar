@@ -1,6 +1,6 @@
 # Input contract
 
-The accelerator reads three tables (or views) in your target schema, and three optional ones. Map your own sources to them and run `scripts/install.sh custom` (the `custom` target loads no sample data).
+The accelerator reads three tables (or views) in your target schema, and three optional ones. Map your own sources to them and run `scripts/install.sh custom` (the `custom` target loads no sample data). Step 2 of the Start here notebook (`00_start_here`) writes these views for you: name your source tables, check the statements and the totals it shows, and set `create_views` to `yes`. It matches columns by name and type, divides a `_micros` cost column by 1,000,000, and prints `<fill in>` for a column it cannot match.
 
 | Table | Columns | Grain | Notes |
 |---|---|---|---|
@@ -14,13 +14,13 @@ Rules:
 - `campaign_id` must match between `input_spend` and `input_platform_conversions`. In `input_booked_conversions`, use the campaign ID your CRM carries. The campaign map links it to the ad-platform ID. An ID that already equals a spend ID needs no map row. See [mapping.md](mapping.md).
 - Missing days count as zero.
 - Date platform conversions by the day they happened. Date booked conversions by the cohort date: the day of the lead or click that produced them. This keeps spend and outcomes on the same day.
-- Booked outcomes arrive late. Set `maturity_days` to your typical lead-to-opportunity lag. The model leaves out the newest `maturity_days` days. If you do not, new campaigns look worse than they are.
-- If `value` is NULL in your booked table, set `primary_outcome=booked`.
+- Booked outcomes arrive late. Set `maturity_days` to your typical lead-to-opportunity lag. The model leaves out the newest `maturity_days` days. If you do not, new campaigns look worse than they are. The `custom` target uses `maturity_days = auto`: a coarse scan of eight cutoffs, not a measured lag curve ([readiness.md](readiness.md)).
+- `primary_outcome = auto` (the `custom` default) plans on booked value when your booked table has value, else on booked conversions.
 - "Booked" is your attribution, not proven incrementality. Use holdout tests to confirm before moving large budgets.
 
 ## Optional tables
 
-The build creates these empty if they do not exist. A table or view you create with the same name is kept.
+The build creates these empty if they do not exist. A table or view you create with the same name is kept. The two campaign lists are optional for the build, but mapping proposals need them: without names, proposals compare IDs only and usually find nothing.
 
 | Table | Columns | Used by |
 |---|---|---|

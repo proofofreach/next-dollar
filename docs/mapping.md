@@ -4,12 +4,12 @@ Ad platforms and CRMs rarely use the same campaign IDs. Next Dollar joins booked
 
 ## Life cycle
 
-1. **Inputs.** `input_booked_conversions.campaign_id` holds the ID your CRM carries. `input_spend` holds the ad-platform ID. Two optional tables help the proposals: `input_source_campaigns` (the ad-platform campaign list) and `input_crm_campaigns` (the CRM campaign list). See [input-contract.md](input-contract.md).
+1. **Inputs.** `input_booked_conversions.campaign_id` holds the ID your CRM carries. `input_spend` holds the ad-platform ID. Proposals need the two campaign lists: `input_source_campaigns` (the ad-platform campaign list) and `input_crm_campaigns` (the CRM campaign list). Without them, proposals compare IDs only and usually find nothing; the proposal step then says "No campaign names found". See [input-contract.md](input-contract.md).
 2. **Resolve (every build, no AI).** The `mapping` task (`src/mapping/10_map.sql`) builds `campaign_map_effective`. For each CRM campaign ID: an approved `campaign_map` row wins; else an ID that also exists in `input_spend` maps to itself (`exact`); else it is `unmatched`. A map row that points to a spend ID that does not exist is `map_target_missing`. A map row with a NULL source ID is `not_paid`.
 3. **Join.** `input_booked_mapped` is the booked table with the resolved spend ID. `gold` reads booked outcomes only from it. Unmapped rows are left out of every total.
 4. **Queue.** `unmatched_campaigns` lists CRM campaigns with booked outcome and no mapped ad campaign (`booked_no_spend`), and spend campaigns with no mapped booked outcome (`spend_no_booked`), largest first.
-5. **Propose (setup or verify job, on demand).** `next_dollar_setup` scores candidate pairs and writes `campaign_map_proposals`. Proposals change no number.
-6. **Approve (a person, in SQL).** Copy the rows you checked into `campaign_map`. Then run the build again. The gate re-checks the match rate.
+5. **Propose (on demand).** Step 4 of the Start here notebook (stage `propose`: names and UTM, then `ai_similarity` when it is on; no channel tags, no setup agent), or the `next_dollar_setup` job, scores candidate pairs and writes `campaign_map_proposals`. Proposals change no number.
+6. **Approve (a person).** In step 4 of the Start here notebook, tick the links you checked, or `(all suggested)`, and the CRM campaigns that are not paid media. Set `apply_mapping` to `yes`. Each row is stored with your `current_user()`. The notebook then runs the gate again and shows the match rate before and after.
 
 Before this iteration, a booked campaign with no spend rows appeared in `campaign_daily` with zero spend. Now it goes to the queue and is left out of every total.
 
@@ -17,24 +17,16 @@ Before this iteration, a booked campaign with no spend rows appeared in `campaig
 
 ## Approve proposals
 
-```sql
--- Review
-select crm_campaign_id, crm_text, source_campaign_id, source_text, confidence, margin
-from campaign_map_proposals where suggested order by confidence desc;
+Use step 4 of the Start here notebook (`00_start_here`). It writes `mapping_review_choices`: up to three candidates for each unmatched CRM campaign, for the 300 largest by booked share. Each choice reads `#12 | <CRM name> -> <ad campaign name> | 0.66 | 4.1% of booked`.
 
--- Approve the ones you checked
-insert into campaign_map
-select crm_campaign_id, source_campaign_id, method, confidence, current_user(), current_timestamp(), 'approved from proposal'
-from campaign_map_proposals
-where rank = 1 and crm_campaign_id in ('<id>', '<id>');
+- Tick the right link for each CRM campaign in **4 Approve these links**. Two ticks for one CRM campaign stop the cell with a message, and nothing is written.
+- `(all suggested)` ticks every suggested link (rank 1, confidence at or above `map_review_threshold`). It is a person's choice: the rows carry your user name, not `auto:`.
+- Tick CRM campaigns that are not paid media (events, outbound) in **4 Not paid media**. They get a row with no ad campaign.
+- Set **4 Apply the ticked choices** to `yes`. A row that is already in `campaign_map` is not added again.
 
--- Mark a CRM campaign that has no ad campaign
-insert into campaign_map values ('<crm id>', null, 'not_paid', null, current_user(), current_timestamp(), 'event, not paid media');
-```
+Proposals were calibrated on synthetic campaign names. On the iteration-4 audit data (connector-shaped copies of the demo) 6 of 6 suggestions were right, for 16 mismatched campaigns; on the demo the documented precision is 7 of 7. That is not evidence about your names. Check every link.
 
-Then run `scripts/install.sh <target>` again.
-
-To correct a link, insert a newer row for the same CRM ID. The newest `approved_at` wins.
+To correct a link, insert a newer row for the same CRM ID (in SQL: `insert into campaign_map values (...)`). The newest `approved_at` wins.
 
 ## How proposals are scored
 
@@ -81,7 +73,7 @@ databricks bundle run next_dollar_setup -t demo --params enable_vector_search=tr
 ```
 
 - The script reuses or creates the endpoint named by `vector_search_endpoint` (STANDARD). Free Edition allows one AI Search endpoint with one search unit and no Direct Vector Access index (P6), so the index is a Delta Sync index on `map_source_texts`, embedded with `embedding_endpoint` (`databricks-gte-large-en`), triggered sync.
-- **A Delta Sync index runs its own sync pipeline.** On Free Edition that pipeline counts against "one active pipeline per pipeline type". Do not run an install while the index syncs.
+- **A Delta Sync index runs its own sync pipeline.** On Free Edition that pipeline counts against "one active pipeline per pipeline type". The readiness gate is no longer a pipeline, so an install and an index sync can run at the same time.
 - `src/mapping/21v_vector_candidates.sql` adds the new pairs with `candidate_source = 'vector_search'` and the same lexical features. `21_propose_ai.sql` then scores all candidates as before. If the index does not answer, the stage is skipped with `AI skipped (...): vector search index not found; run scripts/setup_vector_search.sh` and the lexical candidates are used.
 - Sent to the embedding model: the ad-platform campaign texts (index build) and the CRM campaign texts (queries). No spend or outcome.
 

@@ -2,7 +2,7 @@
 
 Four helpers use Databricks AI Functions. Each writes a **proposal** to its own table, with the model name and a timestamp. No model output sets a budget, a curve or a plan number. A person approves a proposal before it counts.
 
-The helpers run only in the `next_dollar_setup` job and in the first task of `next_dollar_verify`, never in the build (`scripts/check_static.sh` checks the build files for AI calls). Turn all of them off with `enable_ai=false`; the install and every plan work without them. Tests check that plans are the same with AI on and off (`scripts/test_ai_isolation.sh`, tests AI1 to AI4). They join each core table with its other copy on its key and compare every number within 1e-9 relative and every other value exactly. A hash would not do: on Criteo two builds of the same data differ by up to 1e-13, because the order in which doubles are summed changes when the silver tables are rebuilt.
+The helpers run only in the `next_dollar_setup` job, in the first task of `next_dollar_verify` (stage `verify_ai`, which first takes the build snapshots of the AI isolation proof, `src/tests/00_snapshot.sql`), and in step 4 of the Start here notebook (`ai_similarity` only, for mapping proposals), never in the build (`scripts/check_static.sh` checks the build files for AI calls). Turn all of them off with `enable_ai=false`; the install and every plan work without them. Tests check that plans are the same with AI on and off (`scripts/test_ai_isolation.sh`, tests AI1 to AI4). They join each core table with its other copy on its key and compare every number within 1e-9 relative and every other value exactly. A hash would not do: on Criteo two builds of the same data differ by up to 1e-13, because the order in which doubles are summed changes when the silver tables are rebuilt.
 
 AI Functions run inference on Databricks-managed infrastructure, billed in addition to the query's compute (P17, [AI Functions](https://docs.databricks.com/aws/en/large-language-models/ai-functions)). The models behind `ai_similarity` and `ai_classify` are chosen by Databricks and can change. Campaign names can hold client or product names; they are sent to these functions.
 
@@ -17,7 +17,7 @@ AI Functions run inference on Databricks-managed infrastructure, billed in addit
 
 ## When an endpoint is unavailable
 
-The runner (`src/run_sql.py`) checks three things before each AI file: `enable_ai` is `true`, the file's input tables exist, and a one-line probe call to the function succeeds. If one fails, it prints `AI skipped (<file>): <reason>`, adds a row to `ai_run_log`, and goes on. A skip never fails the job. An error inside an AI file after a successful probe fails the job: it is a bug, not an outage. Tests that read an AI table report `skipped` with the same reason.
+The runner (`src/nd_runner.py`, imported by `src/run_sql.py` and the Start here notebook) checks three things before each AI file: `enable_ai` is `true`, the file's input tables exist, and a one-line probe call to the function succeeds. If one fails, it prints `AI skipped (<file>): <reason>`, adds a row to `ai_run_log`, and goes on. A skip never fails the job. An error inside an AI file after a successful probe fails the job: it is a bug, not an outage. Tests that read an AI table report `skipped` with the same reason.
 
 `ai_run_log` has one row per AI stage run or skip: time, stage, status (`ok` or `skipped`), reason, model and rows written.
 

@@ -1,10 +1,10 @@
 # Monitoring
 
-Next Dollar uses native Databricks features to watch the data after install: three SQL alerts, and optional anomaly detection on your source schema. Both are off by default.
+Next Dollar uses native Databricks features to watch the data after install: three SQL alerts with a daily build, and optional anomaly detection on your source schema. Both are off by default.
 
 ## SQL alerts
 
-The bundle creates three SQL alerts (v2) per target, **paused**, with no subscriber ([SQL alerts](https://docs.databricks.com/aws/en/sql/user/alerts/); bundle resource `alerts`, P8, [bundle resources](https://docs.databricks.com/aws/en/dev-tools/bundles/resources#alerts)). Each runs daily at 07:00 UTC on the SQL warehouse once you turn it on.
+The bundle creates three SQL alerts (v2) per target, **paused**. Each has one subscriber: the user who installed the bundle (`${workspace.current_user.userName}`). A paused alert sends nothing ([SQL alerts](https://docs.databricks.com/aws/en/sql/user/alerts/); bundle resource `alerts`, P8, [bundle resources](https://docs.databricks.com/aws/en/dev-tools/bundles/resources#alerts)). Each runs daily at 07:00 UTC on the SQL warehouse once you turn it on.
 
 | Alert | Query | Fires when |
 |---|---|---|
@@ -26,13 +26,17 @@ Values on 2026-12-10, after the build (unchanged from 2026-12-09):
 
 The synthetic demo data is static, so the demo alerts will not change state. On `criteo` the drift and pacing alerts would fire: its conversion dates run 30 days past the last spend day, so the newest week has no spend, and the late weeks have few platform conversions. That is the shape of the public dataset, not a change in it. On the `custom` example the drift alert would fire, because with `maturity_days` 0 the newest weeks hold booked outcomes that have not arrived yet. The readiness gate warns about the same thing (`immature_cohorts`).
 
-### Turn them on
+### Turn them on with one command
 
 ```bash
-scripts/install.sh demo --var alert_pause_status=UNPAUSED
+scripts/monitor.sh on demo    # alerts and the daily build on
+scripts/monitor.sh off demo   # both off
 ```
 
-Then add a subscriber: in the alert's page in the UI, or in `databricks.yml` under `evaluation.notification.subscriptions` of each alert (for example `- user_email: you@example.com`). An unpaused alert with no subscriber evaluates and records its state, but notifies no one.
+`scripts/monitor.sh` saves `alert_pause_status` and `build_pause_status` in `.databricks/bundle/<target>/variable-overrides.json` and deploys. It runs no build. It prints the three alert links and the next build time. A later `scripts/install.sh` keeps the choice.
+
+- **The daily build.** `next_dollar_build` runs daily at 06:00 UTC, one hour before the alerts, while monitoring is on. Without it, an alert reads tables that never change. Each build uses warehouse time every day: about 90 to 120 s per target on the 2X-Small warehouse of Free Edition, which counts against its daily quota. On a paid workspace it is billed as SQL warehouse time.
+- **Email.** Databricks sends alert notifications by email to the installing user. Nothing else is sent, and nothing leaves the workspace except these notifications. To add someone, add a subscriber in the alert's page or under `evaluation.notification.subscriptions` in `databricks.yml`.
 
 Creating an alert does not run its query. So the bundle creates the alerts on the first deploy, before the build has made the tables they read (verified on a fresh schema on 2026-12-09).
 

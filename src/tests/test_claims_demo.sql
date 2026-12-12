@@ -1,4 +1,4 @@
--- Claims test, demo: every number the README demo story, docs/readiness.md and the truth tables (README, docs/truth-scoring.md) quote.
+-- Claims test, demo: every number the demo story (docs/how-it-works.md), docs/readiness.md and the truth tables (docs/how-it-works.md, docs/truth-scoring.md) quote.
 -- Each row compares a table value with the literal the docs quote. If a doc number changes, change it here too.
 -- Tolerances: counts 0.5%; dollars per unit 0.01; pipeline 0.1M; shares 0.005; percents 0.05 points.
 -- Double-brace placeholders are job parameters; each becomes a SQL string literal. Tables are named relative to the schema set here.

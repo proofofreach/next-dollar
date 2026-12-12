@@ -1,4 +1,4 @@
--- Claims test, criteo: every Criteo number that README.md, docs/findings.md, docs/data-notes.md and the memo quote.
+-- Claims test, criteo: every Criteo number that docs/how-it-works.md (case study), docs/findings.md, docs/data-notes.md and the memo quote.
 -- Each row compares a table value with the literal the docs quote. If a doc number changes, change it here too.
 -- Tolerances: counts 2; shares 0.005; dollars per conversion 0.01; percent losses 0.05 points;
 -- dollar amounts quoted in $K: 500.
