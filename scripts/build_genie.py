@@ -242,7 +242,9 @@ ORDER BY spend_after - spend_before DESC"""),
         ]
         extra_samples = ["If we planned the budget on the platform count, how many booked conversions would we give up?",
                          "How long would it take to test this plan?"]
-        # Held-out set. Criteo answers after the final build (2026-12-08) are in the comments.
+        # Held-out set. Criteo answers after the final build (2026-12-08) are in the comments. The custom target shares
+        # this set and its primary outcome can resolve to value (auto), so the question about booked conversions given up
+        # scores in booked (score_on); on criteo (primary booked) the answers are unchanged.
         benchmarks = [
             ("What fraction of the platform's conversions did the advertiser credit?",  # reconcile: 0.542
              f"SELECT SUM(booked_conversions) / SUM(platform_conversions) AS share FROM {S}.campaign_economics"),
@@ -257,7 +259,7 @@ ORDER BY spend_after - spend_before DESC"""),
             ("If we cut the budget by 15%, how many booked conversions are left?",  # what-if: 259,219
              f"SELECT booked_after FROM {S}.budget_summary(extra_pct => -0.15)"),
             ("Suppose we add 50K and plan it on the platform count. How many booked conversions do we give up?",  # what-if: 2,225
-             f"SELECT loss_vs_reference_plan FROM {S}.budget_summary(extra_budget => 50000, optimize_on => 'platform')"),
+             f"SELECT loss_vs_reference_plan FROM {S}.budget_summary(extra_budget => 50000, optimize_on => 'platform', score_on => 'booked')"),
             ("With a pessimistic curve, what is the total gain from adding 5%?",  # what-if: 21,776
              f"SELECT gain_total FROM {S}.budget_summary(extra_pct => 0.05, elasticity => 0.3)"),
             ("Which five campaigns lose the most budget if we rebalance and allow pausing?",  # what-if: C003, C007, C013, C008, C014

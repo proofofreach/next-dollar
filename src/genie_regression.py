@@ -31,6 +31,9 @@ def load_space():
 w = WorkspaceClient()
 
 
+LOOP_TABLES = re.compile(r"\b(plan_ledger|plan_readout|plan_readout_lines|response_evidence)\b")
+
+
 def layer_of(qid):
     return {"a": "held_out", "e": "trap", "d": "regression"}.get(qid[:1], "other")
 
@@ -193,6 +196,7 @@ def evaluate():
         if parent[d] in family:
             family[d] = family[parent[d]]
 
+    ledger_has_plan = spark.sql(f"select count_if(status = 'accepted') > 0 from {CS}.plan_ledger").collect()[0][0]
     rows = []
     results, token = [], None
     while True:  # the list is paged (20 per page by default); read every page
@@ -209,12 +213,16 @@ def evaluate():
         sql = "\n".join(x.get("response", "") for x in det.get("actual_response", []) if x.get("response_type") == "SQL")
         rating = det.get("assessment") or r.get("status")
         layer = "trap" if qid in family else layer_of(qid)  # a regression variant of a trap seed is graded like the seed
+        # With no accepted plan, a value-loop question has an empty or all-NULL expected result, which the judge cannot
+        # grade (it rated every such answer BAD or NEEDS_REVIEW on 2026-12-12). It is reported, linted, and not graded.
+        if layer != "trap" and not ledger_has_plan and LOOP_TABLES.search(sql_of.get(qid, "")):
+            layer = "loop_no_plan"
         rows.append((run_id, qid, layer, parent.get(qid), r.get("question") or qtext.get(qid), rating,
                      rating == "GOOD", sql, lint(sql, family.get(qid))))
     spark.createDataFrame(rows, "eval_run_id string, question_id string, layer string, parent_id string, question string, rating string, "
                                 "passed boolean, genie_sql string, lint_failures array<string>").createOrReplaceTempView("eval_rows")
     spark.sql(f"""create or replace table {CS}.genie_eval_results
-                  comment 'One row per Genie benchmark question in the newest eval run: the built-in judge rating, whether it passed, Genie''s SQL and the lint failures. Trap questions are graded by lints and by hand.'
+                  comment 'One row per Genie benchmark question in the newest eval run: the built-in judge rating, whether it passed, Genie''s SQL and the lint failures. Trap questions are graded by lints and by hand; layer loop_no_plan (value-loop questions with no accepted plan) is not graded.'
                   as select eval_run_id, current_timestamp() as run_at, question_id, layer, parent_id, question, rating, passed, genie_sql, lint_failures
                   from eval_rows""")
     spark.sql(f"""create or replace table {CS}.genie_eval_summary

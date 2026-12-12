@@ -27,6 +27,18 @@ Three on-demand scripts test what one job run cannot (2026-12-10):
 
 The AI skip path was run by hand on `demo`: `next_dollar_setup` with `enable_ai=false` ended successfully with three `AI skipped (...): enable_ai=false` lines. With `llm_endpoint=does-not-exist` it skipped only the setup agent (`endpoint unavailable`); the mapping proposals and channel tags, which do not use that endpoint, ran.
 
+## Install time
+
+`time scripts/install.sh <target>`, three runs per target on Free Edition, 2026-12-11, nothing else on the warehouse. The first demo run started the warehouse; its `load_inputs` took 41 s.
+
+| Target | Runs | Median | Target |
+|---|---|---|---|
+| `demo` | 161 s, 117 s, 114 s | 117 s | 120 s |
+| `criteo` | 156 s, 129 s, 139 s | 139 s | 170 s |
+| `custom` | 102 s, 87 s, 80 s | 87 s | 110 s |
+
+Task times of the median runs, in seconds. Demo: `load_inputs` 17, `mapping` 9, `readiness_gate` 12, `gold` 9, `metric_view` 2, `planner` 6, `value_loop` 7, `brief` 3, `scenarios` 17, `response_fit` 3, `smoke_test` 3, `truth_scoring` 11. Criteo adds `criteo_bronze` 40 and `criteo_silver` 6. A full table of each run is in `build.log` after an install.
+
 ## Genie held-out evaluation
 
 Benchmarks share no question, SQL or argument values with the examples (`python scripts/build_genie.py --check` enforces this). The `genie_eval` task of `next_dollar_verify` scores them with the Genie benchmark evaluation (Beta API) and writes `genie_eval_results` and `genie_eval_summary`. "Judge" is the built-in grader. The task fails when the judge pass rate of the held-out and regression layers together is below `genie_min_pass_rate` (0.70), or when any lint fails.
@@ -39,29 +51,35 @@ There are three layers:
 
 The lints check Genie's SQL for: the string `'null'` as an argument, a `cap_status` value other than `at_max`, `at_min` or `inside`, today's date, a column alias that starts or ends with `real` or `true`, the alias `roas` (ROAS trap), and any statement other than a `SELECT` (pause trap).
 
-The table quotes the last verify run per dataset on 2026-12-10, after the final code change. Every run that day:
+A fourth layer, **loop_no_plan**, holds the value-loop questions while the ledger has no accepted plan. Their expected result is empty or all NULL, and the judge rated every such answer BAD or NEEDS_REVIEW on 2026-12-12. They are reported and linted, not graded. Once a plan is accepted, they count as held-out questions again.
 
-| Dataset | Held-out and regression passed (judge), in run order | Lint failures |
-|---|---|---|
-| `demo` | 25 of 32, 25 of 32, 26 of 32 | 0 in every run |
-| `criteo` | 20 of 24, 19 of 24, 18 of 24 | 0 in every run |
-| `custom` | 18 of 22, 17 of 22, 19 of 22 | 0 in every run |
+Verify runs on 2026-12-12, after the final code change:
+
+| Dataset | Held-out and regression passed (judge), in run order | Lint failures | Result |
+|---|---|---|---|
+| `demo` | 25 of 32 (0.781) | 0 | pass |
+| `criteo` | 18 of 24 (0.750) | 0 | pass |
+| `custom` | 15 of 22 (0.682), 14 of 22 (0.636) | 0 | **fail** (below 0.70) |
+
+The 2026-12-10 runs were 25 to 26 of 32 (`demo`), 18 to 20 of 24 (`criteo`) and 17 to 19 of 22 (`custom`). `custom` dropped after `auto` settings: its questions come from the Criteo set, which was written for a booked primary outcome, and `auto` now resolves the custom data to booked value. Genie then reads "booked conversions" in a question as "plan on booked conversions" in some runs and not in others. This is an open finding: the custom question set needs a version for each primary outcome.
 
 Last run:
 
-| Layer | `demo` questions | `demo` passed (judge) | `criteo` questions | `criteo` passed (judge) |
-|---|---|---|---|---|
-| held-out | 16 | 12 | 12 | 10 |
-| regression | 16 | 14 | 12 | 8 |
-| held-out and regression | 32 | 26 (0.81) | 24 | 18 (0.75) |
-| trap (judge only; graded by lints) | 9 | 6 | 6 | 3 |
-| lint failures | | 0 | | 0 |
+| Layer | `demo` questions | `demo` passed | `criteo` questions | `criteo` passed | `custom` questions | `custom` passed |
+|---|---|---|---|---|---|---|
+| held-out | 16 | 12 | 12 | 9 | 11 | 7 |
+| regression | 16 | 13 | 12 | 9 | 11 | 7 |
+| trap (graded by lints) | 9 | 6 | 6 | 3 | 7 | 3 |
+| loop_no_plan (not graded) | 3 | 0 | 3 | 0 | 2 | 0 |
+| lint failures | | 0 | | 0 | | 0 |
+
+In the `demo` and `criteo` runs, the value-loop trap seed was filed under loop_no_plan, not trap (fixed before the `custom` run). Neither layer is graded, and the lints ran on it.
 
 Genie is not deterministic: the same questions pass in one run and fail in the next.
 
 The four misses of the previous evaluation (2026-12-08) have fixes in the source and in the instructions: `cap_status` values are documented on every function and in the instructions; the string `'NULL'` now means the default; `campaign_daily.days_before_last_day` replaces today's date; and the instructions forbid "real" and "true" in an alias. Their lints were 0 in every run.
 
-Failures (judge, last run):
+Failures (judge, last run). `custom` also missed "If we cut the budget by 15%, how many booked conversions are left?" and "Suppose we add 50K and plan it on the platform count. How many booked conversions do we give up?" and their regression variants: the primary-outcome mismatch above.
 
 - what-if, `demo` and `criteo` (and their regression variants in some runs): "How many campaigns hit their upper cap if we add 20%?" Genie called `budget_brief` instead of counting `cap_status = 'at_max'` in `plan_budget`.
 - what-if: "Which five campaigns lose the most budget if we rebalance and allow pausing?" Genie called `plan_budget` (or `budget_brief`) with an argument the benchmark does not use (`top_n`), or returned other columns.

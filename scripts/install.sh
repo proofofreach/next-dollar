@@ -70,6 +70,9 @@ if [[ $NEW_SCHEMA == 1 && ( "$TARGET" == custom || "$TARGET" == criteo ) ]]; the
   databricks schemas get "$CATALOG.$SCHEMA" >/dev/null 2>&1 || { databricks schemas create "$SCHEMA" "$CATALOG" >/dev/null && echo "Created schema $CATALOG.$SCHEMA."; }
 fi
 export DBSQL_WAREHOUSE="$WAREHOUSE" DBSQL_CATALOG="$CATALOG" DBSQL_SCHEMA="$SCHEMA"
+# The CLI resolves the warehouse `lookup` in databricks.yml before it reads the overrides file, and fails when no
+# warehouse has that name. An environment variable wins over the lookup, so the detected warehouse is used.
+export BUNDLE_VAR_warehouse_id="$WAREHOUSE"
 
 # --- Deploy. ----------------------------------------------------------------------------------------------------
 scripts/generate.sh "$TARGET" >/dev/null

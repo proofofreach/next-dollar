@@ -16,6 +16,8 @@ bundle:
 variables:
   # The three values you may need to set. scripts/install.sh detects them and saves them in
   # .databricks/bundle/<target>/variable-overrides.json; --catalog, --schema and --warehouse override them.
+  # The CLI resolves the warehouse lookup below before it reads that file. Where no warehouse has that name, set
+  # BUNDLE_VAR_warehouse_id=<id> for your own bundle commands (install.sh and monitor.sh do it; docs/configuration.md).
   catalog:
     description: Unity Catalog catalog for all tables and functions.
     default: workspace

@@ -10,6 +10,8 @@
 
 `scripts/install.sh` saves the three values in `.databricks/bundle/<target>/variable-overrides.json`. Later `databricks bundle run`, `bundle summary` and `bundle destroy` read the file, so they need no `--var` ([bundle variables](https://docs.databricks.com/aws/en/dev-tools/bundles/variables)). The file is not in git.
 
+One exception: `warehouse_id` has a `lookup` by name ("Serverless Starter Warehouse"). The CLI resolves the lookup before it reads the file, and fails when no warehouse has that name. `scripts/install.sh` and `scripts/monitor.sh` handle this. For your own `databricks bundle` commands on such a workspace, run `export BUNDLE_VAR_warehouse_id=<id>` first, or add `--var warehouse_id=<id>`.
+
 The Genie agent and the dashboard name your catalog and schema. They are build output: `scripts/generate.sh <target>` writes `resources/generated/<target>.geniespace.json` and `<target>.lvdash.json` from the saved values. `scripts/install.sh` runs it before each deploy. Run it yourself before a plain `databricks bundle deploy`. When a build resolves `primary_outcome = auto` to another value than the deployed dashboard layout, `scripts/install.sh` regenerates and deploys again.
 
 ## All variables

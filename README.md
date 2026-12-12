@@ -13,7 +13,7 @@ databricks auth login --host https://<your-workspace-url>
 scripts/install.sh demo
 ```
 
-The install takes about INSTALL_DEMO seconds on Free Edition (median of three runs, warm warehouse, 2026-12-11).
+The install takes 117 seconds on Free Edition (median of three runs, warm warehouse, 2026-12-11).
 Open the Start here link that the script prints.
 
 ## Your own data in 3 steps
@@ -48,14 +48,41 @@ You need the [Databricks CLI](https://docs.databricks.com/aws/en/dev-tools/cli/i
 | `schema` | `next_dollar_demo`, `next_dollar` (criteo) or `next_dollar_custom` | `--schema` |
 | `warehouse_id` | "Serverless Starter Warehouse", else the first serverless warehouse | `--warehouse` |
 
-The script saves them in `.databricks/bundle/<target>/variable-overrides.json`, so later `databricks bundle` commands need no `--var`. Everything else is optional: [configuration.md](docs/configuration.md).
+The script saves them in `.databricks/bundle/<target>/variable-overrides.json`, so later `databricks bundle` commands need no `--var` (one exception: [configuration.md](docs/configuration.md)). Everything else is optional: [configuration.md](docs/configuration.md).
 
 ## Install output
 
 The measured output of `scripts/install.sh demo` on 2026-12-11 (links shortened):
 
 ```text
-INSTALL_OUTPUT
+Workspace https://<workspace> as <you> (profile next-dollar), target demo
+Catalog workspace, schema next_dollar_demo, warehouse <warehouse-id> (saved in .databricks/bundle/demo/variable-overrides.json)
+=== deploy (demo) at 1s ===
+=== build (demo) at 5s: load inputs, campaign map, readiness gate, model, planner, brief, smoke test ===
+Run: …
+  load_inputs: SUCCESS (17 s)
+  mapping: SUCCESS (9 s)
+  readiness_gate: SUCCESS (12 s)
+  gold: SUCCESS (9 s)
+  metric_view: SUCCESS (2 s)
+  planner: SUCCESS (6 s)
+  value_loop: SUCCESS (7 s)
+  brief: SUCCESS (3 s)
+  scenarios: SUCCESS (17 s)
+  response_fit: SUCCESS (3 s)
+  smoke_test: SUCCESS (3 s)
+  truth_scoring: SUCCESS (11 s)
+=== input checks: 1 warn, 11 pass ===
+WARN unmatched_queue: 4 CRM campaigns have booked sales-accepted opportunities but no mapped ad campaign. Map them in campaign_map or mark them not_paid. See unmatched_campaigns. Next step: Tick the mapping proposals in step 4 of the Start here notebook, or mark the campaigns not paid.
+=== done in 117s ===
+Start here: https://<workspace>/#workspace/Users/<you>/.bundle/next-dollar/demo/files/00_start_here
+Dashboard: https://<workspace>/dashboardsv3/…/published
+Genie agent: https://<workspace>/genie/rooms/…
+Job next_dollar_build: https://<workspace>/jobs/…
+Job next_dollar_setup: https://<workspace>/jobs/…
+Job next_dollar_simulate: https://<workspace>/jobs/…
+Job next_dollar_verify: https://<workspace>/jobs/…
+Full test suite (optional): databricks bundle run next_dollar_verify -t demo
 ```
 
 ## Remove it

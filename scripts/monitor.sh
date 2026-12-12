@@ -10,6 +10,8 @@ MODE="${1:?usage: scripts/monitor.sh on|off [target]}"; T="${2:-demo}"
 case "$MODE" in on) S=UNPAUSED ;; off) S=PAUSED ;; *) echo "usage: scripts/monitor.sh on|off [target]" >&2; exit 1 ;; esac
 OVR=".databricks/bundle/$T/variable-overrides.json"
 [[ -f "$OVR" ]] || { echo "monitor: $OVR not found. Run scripts/install.sh $T first." >&2; exit 1; }
+# The saved warehouse wins over the lookup in databricks.yml only as an environment variable (docs/configuration.md).
+W=$(jq -r '.warehouse_id // empty' "$OVR"); [[ -n "$W" ]] && export BUNDLE_VAR_warehouse_id="$W"
 jq --arg s "$S" '. + {alert_pause_status: $s, build_pause_status: $s}' "$OVR" > "$OVR.tmp" && mv "$OVR.tmp" "$OVR"
 scripts/generate.sh "$T" >/dev/null
 databricks bundle deploy -t "$T" >/dev/null
