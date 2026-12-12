@@ -1,9 +1,9 @@
--- Demo only: views that only the setup agent and the verify tests read, so the install does not build them. The runner
+-- Demo only: views and a table that only the setup agent and the verify tests read, so the install does not build them. The runner
 -- runs this file at the start of the ai_all and verify_ai stages when dataset = demo.
 -- Double-brace placeholders are job parameters; each becomes a SQL string literal. Tables are named relative to the schema set here.
 use identifier({{catalog}} || '.' || {{schema}});
 
-create or replace view sample_mapping_truth
+create or replace table sample_mapping_truth
 comment 'Synthetic data only: the planted link between CRM and ad-platform campaign IDs. Used by tests, never by the analysis.'
 as
 select crm_campaign_id, campaign_id as source_campaign_id, variant, case when mismatched then 'mismatched' else 'exact' end as kind

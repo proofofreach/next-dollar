@@ -15,7 +15,8 @@
 -- campaigns have no ad campaign (an event, outbound, partner referrals, a customer webinar). The booked table uses the
 -- CRM's IDs. Booked values are hashed on the ad-platform ID, so every number is the same as before the renaming.
 -- With sample_defects = 'mapping' (the demo) a seeded campaign_map links the 16 back, so the model's numbers do not
--- change. With sample_defects = 'all' (the messy gate test) there is no seed map and seven more defects are planted
+-- change. With 'loop' and 'loop_flat' (scripts/test_loop.sh) the seed map stays, the data runs 253 days, and spend
+-- follows sample_plan_execution; with loop_flat, leads ignore the plan's scale (no response). With sample_defects = 'all' (the messy gate test) there is no seed map and seven more defects are planted
 -- (D1-D7 in docs/readiness.md); the readiness gate must stop that build.
 -- Double-brace placeholders are job parameters; each becomes a SQL string literal. Tables are named relative to the schema set here.
 use identifier({{catalog}} || '.' || {{schema}});
@@ -131,7 +132,13 @@ insert into campaign_map
 select crm_campaign_id, campaign_id, 'seed', 1.0D, 'demo_seed', timestamp'2026-09-28 00:00:00',
        'Seeded so the demo numbers match the planted data. The proposal step re-derives these links.'
 from sample_campaign_names
-where mismatched and {{sample_defects}} = 'mapping';
+where mismatched and {{sample_defects}} in ('mapping', 'loop', 'loop_flat');
+
+-- Value-loop test (scripts/test_loop.sh): the executed plan, one row per campaign. Empty unless that test fills it.
+create table if not exists sample_plan_execution (
+  campaign_id STRING, from_date DATE, scale DOUBLE
+)
+comment 'Synthetic data only: the plan the value-loop test executes. Spend of campaign_id is multiplied by scale from from_date. Empty in the demo.';
 
 create or replace table input_spend
 comment 'Input contract: spend per campaign per day. Synthetic B2B sample.'
@@ -141,8 +148,11 @@ select g.campaign_id, g.channel,
        round(g.base_daily_spend * exp(0.35 * sqrt(-2 * ln(greatest((abs(xxhash64(g.campaign_id, d.id, 's1')) % 1000000) / 1e6, 1e-6)))
              * cos(2 * pi() * (abs(xxhash64(g.campaign_id, d.id, 's2')) % 1000000) / 1e6)), 2)
          -- D3 (messy only): negative spend on one day for three campaigns.
-         * case when {{sample_defects}} = 'all' and d.id = 10 and g.campaign_id in ('PS-01', 'LI-01', 'RS-01') then -1 else 1 end as spend
-from sample_ground_truth g cross join range(180) d
+         * case when {{sample_defects}} = 'all' and d.id = 10 and g.campaign_id in ('PS-01', 'LI-01', 'RS-01') then -1 else 1 end
+         -- Value-loop test: the executed plan scales spend from its from_date (empty table: factor 1).
+         * coalesce(x.scale, 1) as spend
+from sample_ground_truth g cross join range(case when {{sample_defects}} in ('loop', 'loop_flat') then 253 else 180 end) d
+left join sample_plan_execution x on x.campaign_id = g.campaign_id and date_add(date'2026-04-01', cast(d.id as int)) >= x.from_date
 -- D2 (messy only): no rows for day index 60 to 80. D5: three campaigns stop after day index 120.
 where not ({{sample_defects}} = 'all' and (d.id between 60 and 80 or (d.id > 120 and g.campaign_id in ('WB-02', 'CS-03', 'PS-04'))));
 
@@ -151,9 +161,13 @@ comment 'Input contract: leads the ad platforms report, per campaign per day. Sy
 as
 with s as (
   -- abs() only matters for the negative-spend defect (messy); it keeps the planted lead counts finite.
-  select s.campaign_id, s.date, case when {{sample_defects}} = 'all' then abs(s.spend) else s.spend end as spend,
+  -- loop_flat (value-loop test): leads follow the spend before the plan's scale, so the response is zero.
+  select s.campaign_id, s.date,
+         case when {{sample_defects}} = 'all' then abs(s.spend)
+              when {{sample_defects}} = 'loop_flat' then s.spend / coalesce(x.scale, 1) else s.spend end as spend,
          g.base_daily_spend, g.platform_cpa_at_base, g.true_b
   from input_spend s join sample_ground_truth g using (campaign_id)
+  left join sample_plan_execution x on x.campaign_id = s.campaign_id and s.date >= x.from_date
 )
 select s.campaign_id, s.date,
        round((s.base_daily_spend / s.platform_cpa_at_base) * pow(s.spend / s.base_daily_spend, s.true_b)
@@ -169,7 +183,7 @@ with b as (
   select p.campaign_id, p.date, g.true_value_per_booked,
          round(p.conversions * g.true_booked_share * (0.8 + 0.4 * (abs(xxhash64(p.campaign_id, p.date, 'b1')) % 1000000) / 1e6)
                -- D6 (messy only): leads from day index 100 on mature twice as slowly.
-               * least(1.0, (179 - datediff(p.date, date'2026-04-01'))
+               * least(1.0, ((case when {{sample_defects}} in ('loop', 'loop_flat') then 253 else 180 end) - 1 - datediff(p.date, date'2026-04-01'))
                             / case when {{sample_defects}} = 'all' and datediff(p.date, date'2026-04-01') >= 100 then 90.0 else 45.0 end), 4) as conversions
   from input_platform_conversions p
   join sample_ground_truth g using (campaign_id)
@@ -180,10 +194,10 @@ with b as (
 crm_only as (
   select t.j, concat('701', upper(substr(sha2(t.name, 256), 1, 12))) as campaign_id, d.id as d,
          round(case when {{sample_defects}} = 'all' then 4 else 1 end * 0.5 * (0.8 + 0.4 * (abs(xxhash64(t.j, d.id, 'x1')) % 1000000) / 1e6)
-               * least(1.0, (179 - d.id) / case when {{sample_defects}} = 'all' and d.id >= 100 then 90.0 else 45.0 end), 4) as conversions
+               * least(1.0, ((case when {{sample_defects}} in ('loop', 'loop_flat') then 253 else 180 end) - 1 - d.id) / case when {{sample_defects}} = 'all' and d.id >= 100 then 90.0 else 45.0 end), 4) as conversions
   from values (0, 'Tradeshow | SaaStr Annual 2026'), (1, 'SDR Outbound | Q2 Sequences'), (2, 'Partner Referral | Systems Integrators'),
               (3, 'Customer Webinar | Roadmap Update') as t(j, name)
-  cross join range(180) d
+  cross join range(case when {{sample_defects}} in ('loop', 'loop_flat') then 253 else 180 end) d
 )
 -- Values are hashed on the ad-platform campaign ID, so they do not change when the CRM ID differs.
 select n.crm_campaign_id as campaign_id, b.date, b.conversions,

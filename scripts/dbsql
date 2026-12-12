@@ -9,7 +9,8 @@
 #   enable_ai true, llm_endpoint databricks-meta-llama-3-3-70b-instruct, embedding_endpoint databricks-gte-large-en,
 #   enable_vector_search false, vector_search_endpoint next-dollar-vs, channel_list (the default JSON list),
 #   setup_source_schema (empty), setup_table_pattern %, sample_defects mapping, alert_pause_status PAUSED,
-#   genie_min_pass_rate 0.70, dataset criteo.
+#   genie_min_pass_rate 0.70, dataset criteo; plan_id (empty), plan_extra_pct 0, plan_holdout 0.5, plan_effective_from (empty),
+#   decided_by (empty), plan_note (empty), eval_days 28 (src/loop/15_accept.sql).
 set -euo pipefail
 # Warehouse: DBSQL_WAREHOUSE if set, otherwise the first SQL warehouse in the workspace.
 WH="${DBSQL_WAREHOUSE:-$(databricks warehouses list -o json | jq -r '.[0].id')}"
@@ -37,7 +38,8 @@ D = {"catalog": "workspace", "schema": "next_dollar", "dataset": "criteo", "prim
      "enable_vector_search": "false", "vector_search_endpoint": "next-dollar-vs",
      "channel_list": "[\"Paid Search\",\"Paid Social\",\"Display\",\"Video\",\"Email\",\"Content Syndication\",\"Review Sites\",\"Webinars\",\"Events\",\"Affiliate\",\"Other\"]",
      "setup_source_schema": "", "setup_table_pattern": "%", "sample_defects": "mapping", "alert_pause_status": "PAUSED",
-     "genie_min_pass_rate": "0.70"}
+     "genie_min_pass_rate": "0.70", "plan_id": "", "plan_extra_pct": "0", "plan_holdout": "0.5", "plan_effective_from": "",
+     "decided_by": "", "plan_note": "", "eval_days": "28"}
 P = {k: os.environ.get("DBSQL_" + k.upper(), v) for k, v in D.items()}
 P["vs_index"] = P["catalog"] + "." + P["schema"] + ".map_source_index"
 lit = lambda v: "'"'"'" + v.replace("\\", "\\\\").replace("'"'"'", "\\'"'"'") + "'"'"'"

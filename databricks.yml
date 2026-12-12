@@ -97,7 +97,10 @@ variables:
     description: "Synthetic generator only: which planted defects to add. mapping (the demo) or all (the messy gate test)."
     default: mapping
   alert_pause_status:
-    description: "PAUSED (default) or UNPAUSED for the three SQL alerts."
+    description: "PAUSED (default) or UNPAUSED for the three SQL alerts. scripts/monitor.sh sets it."
+    default: PAUSED
+  build_pause_status:
+    description: "PAUSED (default) or UNPAUSED for the daily build at 06:00 UTC, one hour before the alerts. scripts/monitor.sh sets it."
     default: PAUSED
   genie_min_pass_rate:
     description: The verify job fails when the Genie eval pass rate (held-out and regression questions) is below this.
@@ -124,6 +127,9 @@ resources:
     # do not overlap; they queue, and a queued task starts 15-75 s after a slot frees, while a direct hand-off takes 2-4 s.
     next_dollar_build:
       name: next-dollar build (${bundle.target})
+      # Daily at 06:00 UTC, one hour before the alerts, so the alerts read fresh tables. Paused by default; scripts/monitor.sh on
+      # turns it on with the alerts.
+      schedule: { quartz_cron_expression: "0 0 6 * * ?", timezone_id: UTC, pause_status: "${var.build_pause_status}" }
       parameters: &job_parameters
         - { name: catalog, default: "${var.catalog}" }
         - { name: schema, default: "${var.schema}" }
@@ -167,8 +173,11 @@ resources:
         - task_key: planner
           depends_on: [{ task_key: metric_view }]
           sql_task: { warehouse_id: "${var.warehouse_id}", file: { path: ./src/core/40_functions.sql } }
-        - task_key: brief
+        - task_key: value_loop
           depends_on: [{ task_key: planner }]
+          sql_task: { warehouse_id: "${var.warehouse_id}", file: { path: ./src/loop/10_loop.sql } }
+        - task_key: brief
+          depends_on: [{ task_key: value_loop }]
           sql_task: { warehouse_id: "${var.warehouse_id}", file: { path: ./src/core/45_brief.sql } }
         - task_key: scenarios
           depends_on: [{ task_key: brief }]
@@ -221,8 +230,8 @@ resources:
             notebook_path: ./src/genie_regression.py
             base_parameters: { mode: eval, target: "${bundle.target}" }
 
-  # Three SQL alerts, paused by default. Turn them on with --var alert_pause_status=UNPAUSED and add a subscriber.
-  # The thresholds are starting points, not findings. See docs/monitoring.md.
+  # Three SQL alerts, paused by default. scripts/monitor.sh on <target> turns them on with the daily build. Each sends
+  # email to the installing user. The thresholds are starting points, not findings. See docs/monitoring.md.
   alerts:
     match_rate_alert:
       display_name: "Next dollar: booked match rate (${bundle.target})"
@@ -236,6 +245,7 @@ resources:
         source: { name: match_rate }
         threshold: { value: { double_value: 0.90 } }
         empty_result_state: OK
+        notification: { subscriptions: [{ user_email: "${workspace.current_user.userName}" }] }
       schedule: { quartz_cron_schedule: "0 0 7 * * ?", timezone_id: UTC, pause_status: "${var.alert_pause_status}" }
     booked_share_drift_alert:
       display_name: "Next dollar: booked share drift (${bundle.target})"
@@ -255,6 +265,7 @@ resources:
         source: { name: drift }
         threshold: { value: { double_value: 0.20 } }
         empty_result_state: OK
+        notification: { subscriptions: [{ user_email: "${workspace.current_user.userName}" }] }
       schedule: { quartz_cron_schedule: "0 0 7 * * ?", timezone_id: UTC, pause_status: "${var.alert_pause_status}" }
     pacing_alert:
       display_name: "Next dollar: spend pacing (${bundle.target})"
@@ -269,6 +280,7 @@ resources:
         source: { name: pacing_gap }
         threshold: { value: { double_value: 0.25 } }
         empty_result_state: OK
+        notification: { subscriptions: [{ user_email: "${workspace.current_user.userName}" }] }
       schedule: { quartz_cron_schedule: "0 0 7 * * ?", timezone_id: UTC, pause_status: "${var.alert_pause_status}" }
 
   dashboards:
@@ -300,6 +312,17 @@ targets:
             - task_key: truth_scoring
               depends_on: [{ task_key: smoke_test }]
               sql_task: { warehouse_id: "${var.warehouse_id}", file: { path: ./src/sample/truth_scoring.sql } }
+        # On demand, demo only: the value-loop simulation (src/sim/loop_simulation.py). Run scripts/test_loop.sh first;
+        # it writes the tie-in data (sim_tie_readout). Writes sim_reader_summary and sim_loop_summary.
+        next_dollar_simulate:
+          name: next-dollar simulate (${bundle.target})
+          parameters:
+            - { name: catalog, default: "${var.catalog}" }
+            - { name: schema, default: "${var.schema}" }
+          tasks:
+            - task_key: simulate
+              max_retries: 0
+              notebook_task: { notebook_path: ./src/sim/loop_simulation.py }
       schemas:
         next_dollar_demo:
           catalog_name: ${var.catalog}
@@ -374,4 +397,23 @@ targets:
       schema: next_dollar_messy
       dataset: demo
       sample_defects: all
+      channel_list: '["Paid Search","LinkedIn","Content Syndication","Review Sites","Webinars","Other"]'
+
+  loop:
+    # Value-loop integration test: the synthetic sample, built three times by scripts/test_loop.sh (mapping, then loop
+    # and loop_flat with 253 days and an executed plan). The script deploys, runs, checks and destroys this target.
+    resources:
+      jobs:
+        next_dollar_build:
+          tasks:
+            - task_key: load_inputs
+              sql_task: { warehouse_id: "${var.warehouse_id}", file: { path: ./src/sample/generate_synthetic.sql } }
+      schemas:
+        next_dollar_loop:
+          catalog_name: ${var.catalog}
+          name: ${var.schema}
+          comment: "Next dollar accelerator: value-loop test"
+    variables:
+      schema: next_dollar_loop
+      dataset: demo
       channel_list: '["Paid Search","LinkedIn","Content Syndication","Review Sites","Webinars","Other"]'

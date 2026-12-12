@@ -17,8 +17,9 @@ select case when e.n = 0 then raise_error('SM1 campaign_economics is empty')
             when rr.n <> 12 or rr.n_fail > 0 then raise_error(concat('SM10 readiness_report has ', rr.n, ' rows and ', rr.n_fail, ' failed checks'))
             when abs(coalesce(cd.booked, 0) - coalesce(bm.booked, 0)) > 0.01
               then raise_error(concat('SM11 campaign_daily booked ', cd.booked, ' <> mapped booked input ', bm.booked))
+            when lr.n < 0 or le.n < 0 or ev.n < 0 then raise_error('SM13 value-loop views')
             else concat('SM pass: ', e.n, ' campaigns (', e.n_rel, ' reliable); scenario_summary ', s.n, ' rows; brief ', b.n,
-                        ' rows; metric view spend ', format_number(m.spend, 2), '; plan_budget budget ratio ', round(l.ratio, 5),
+                        ' rows; value loop views ', lr.n, '/', le.n, '/', ev.n, ' rows; metric view spend ', format_number(m.spend, 2), '; plan_budget budget ratio ', round(l.ratio, 5),
                         '; readiness_report 12 checks, ', rr.n_warn, ' warn; booked through the map ', format_number(cd.booked, 2)) end as smoke
 from (select count(*) n, count_if(reliable) n_rel from campaign_economics) e
 cross join (select count(*) n, max(primary_outcome) primary_outcome from run_settings) r
@@ -31,4 +32,8 @@ cross join (select sum(spend) spend from campaign_daily where mature) d
 cross join (select sum(spend_after) / sum(spend_before) ratio from plan_budget(extra_pct => 0.10)) l
 cross join (select count(*) n, count_if(status = 'fail') n_fail, count_if(status = 'warn') n_warn from readiness_report) rr
 cross join (select sum(booked_conversions) booked from campaign_daily) cd
-cross join (select sum(conversions) booked from input_booked_mapped where campaign_id is not null) bm;
+cross join (select sum(conversions) booked from input_booked_mapped where campaign_id is not null) bm
+-- SM13: the three value-loop views exist and return without error (also with an empty ledger).
+cross join (select count(*) n from plan_readout) lr
+cross join (select count(*) n from plan_readout_lines) le
+cross join (select count(*) n from response_evidence) ev;

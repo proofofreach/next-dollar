@@ -287,6 +287,46 @@ else:
 # COMMAND ----------
 
 # MAGIC %md
+# MAGIC ## 6 Accept a plan
+# MAGIC Accept the plan you will apply, so later builds can read whether the move worked ([value-loop.md](docs/value-loop.md)). Set **6 Budget change** (0 = move money between campaigns at the same total). With **stage half as a test**, the campaigns the plan moves are split at random into two halves: `move_now` (apply now) and `hold` (keep their spend; they are the comparison). About half of the money moves. The cell shows the staged plan first. Then set **6 Accept the plan** to `yes`. The plan is stored with your user name and the time. Apply `plan_to_execute`.
+
+# COMMAND ----------
+
+import uuid  # noqa: E402
+
+if not spark.catalog.tableExists(f"{CS}.rebalance_plan") or not spark.catalog.tableExists(f"{CS}.plan_ledger"):
+    print("Do step 5 first.")
+else:
+    extra = float(dbutils.widgets.get("plan_extra_pct").strip() or 0)
+    holdout = 0.5 if dbutils.widgets.get("plan_holdout").startswith("stage") else 0.0
+    eff = dbutils.widgets.get("plan_effective_from").strip()
+    rs = spark.sql(f"select as_of_date, current_user() as me from {CS}.run_settings").collect()[0]
+    # The same arguments on the same build give the same plan ID, so running this cell again adds no second plan.
+    plan_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"next-dollar|{CS}|{rs.as_of_date}|{extra}|{holdout}|{eff}|{rs.me}"))
+    spark.sql(f"use {CS}")
+    staged = spark.sql("select * from plan_stage(:p, :x, :h)", args={"p": plan_id, "x": extra, "h": holdout})
+    staged.createOrReplaceTempView("nd_staged")
+    display(spark.sql("""select arm, direction, count(*) as campaigns, round(sum(spend_per_day0), 2) as spend_per_day_now,
+                                round(sum(spend_per_day0 * target_scale), 2) as spend_per_day_new,
+                                round(sum(predicted_b05) - sum(booked0), 1) as predicted_change_booked_b05
+                         from nd_staged group by all order by arm, direction"""))
+    t = spark.sql("""select sum(abs(spend_per_day0 * target_scale - spend_per_day0)) as staged,
+                            sum(abs(planned_spend_after - spend_before) / (spend_before / spend_per_day0)) as full_plan from nd_staged""").collect()[0]
+    print(f"Money moved per day: {t.staged:,.2f} staged now, of {t.full_plan:,.2f} in the full plan.")
+    if dbutils.widgets.get("accept_plan") == "yes":
+        p = dict(params(), plan_id=plan_id, plan_extra_pct=str(extra), plan_holdout=str(holdout), plan_effective_from=eff,
+                 decided_by=dbutils.widgets.get("decided_by").strip())
+        nd_runner.Runner(spark, p).run_stage("accept")
+        r = spark.sql(f"select plan_id, accepted_by, effective_from, read_after from {CS}.plan_ledger where plan_id = :p", args={"p": plan_id}).collect()[0]
+        print(f"Plan {r.plan_id} accepted by {r.accepted_by}. Apply it from {r.effective_from}. The booked read is possible from data date {r.read_after}.")
+        SUMMARY.update(plan_id=plan_id)
+        display(spark.sql(f"select * from {CS}.plan_to_execute"))
+    else:
+        print("Nothing accepted. Set '6 Accept the plan' to yes to accept this plan.")
+
+# COMMAND ----------
+
+# MAGIC %md
 # MAGIC ## 7 Monitoring
 # MAGIC Three SQL alerts watch the match rate, the booked share and the spend pacing. A daily build keeps their tables fresh.
 

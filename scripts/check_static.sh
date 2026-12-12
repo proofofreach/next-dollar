@@ -5,7 +5,7 @@ set -uo pipefail
 cd "$(dirname "$0")/.."
 fail=0
 # The Genie and dashboard definitions are build output (scripts/generate.sh); bundle validate needs them.
-for t in demo criteo custom messy; do scripts/generate.sh "$t" >/dev/null || { echo "FAIL: generate.sh $t"; exit 1; }; done
+for t in demo criteo custom messy loop; do scripts/generate.sh "$t" >/dev/null || { echo "FAIL: generate.sh $t"; exit 1; }; done
 ok()  { echo "pass: $1"; }
 bad() { echo "FAIL: $1"; fail=1; }
 
@@ -44,7 +44,7 @@ hits=$(grep -rniE "\b(real|true) (conversions?|cpa|pipeline|numbers?|opportunit|
 [[ -z "$hits" ]] && ok "no 'real/true <number>' wording outside trap questions" || { bad "real/true wording"; echo "$hits"; }
 
 # 8. The bundle validates on every target, and the target table in scripts/generate.sh matches databricks.yml.
-for t in demo criteo custom messy; do
+for t in demo criteo custom messy loop; do
   if out=$(databricks bundle validate -t "$t" -o json 2>&1); then
     ok "bundle validate -t $t"
     want=$(jq -r '.variables | "\(.dataset.value) \(.currency.value) \(.primary_outcome.value) \(.maturity_days.value)"' <<<"$out")
@@ -54,7 +54,7 @@ for t in demo criteo custom messy; do
     [[ "$want" == "$gd $raw" ]] && ok "generate.sh target $t matches databricks.yml ($want)" || bad "generate.sh target $t: '$gd $raw' <> databricks.yml '$want'"
   else bad "bundle validate -t $t"; echo "$out" | grep -i error; fi
 done
-for t in demo criteo custom messy; do scripts/generate.sh "$t" >/dev/null; done
+for t in demo criteo custom messy loop; do scripts/generate.sh "$t" >/dev/null; done
 
 [[ $fail -eq 0 ]] && echo "check_static: all checks pass" || echo "check_static: FAILED"
 exit $fail

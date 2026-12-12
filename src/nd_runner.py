@@ -24,13 +24,16 @@ DEFAULTS = {
     "channel_list": '["Paid Search","Paid Social","Display","Video","Email","Content Syndication","Review Sites","Webinars","Events","Affiliate","Other"]',
     "setup_source_schema": "", "setup_table_pattern": "%", "sample_defects": "mapping", "alert_pause_status": "PAUSED",
     "genie_min_pass_rate": "0.70",
+    # Plan acceptance (src/loop/15_accept.sql, step 6 of the Start here notebook). Not job parameters.
+    "plan_id": "", "plan_extra_pct": "0", "plan_holdout": "0.5", "plan_effective_from": "", "decided_by": "", "plan_note": "",
+    "eval_days": "28",
 }
 
 
 def stages(dataset):
     """Stage name -> list of SQL files (relative to src/). `ai:` marks a file that calls AI Functions."""
     core = (["mapping/10_map.sql", "readiness/10_gate.sql", "core/20_gold.sql", "core/30_reconciliation.sql", "core/40_functions.sql",
-             "core/45_brief.sql", "core/50_scenarios.sql", "core/60_response_fit.sql"]
+             "loop/10_loop.sql", "core/45_brief.sql", "core/50_scenarios.sql", "core/60_response_fit.sql"]
             + (["sample/truth_scoring.sql"] if dataset == "demo" else []))  # the demo dashboard and Genie read truth_scores
     ai_all = ((["sample/raw_views.sql"] if dataset == "demo" else [])  # views that only the setup agent and the tests read
               + ["mapping/20_propose_lexical.sql", "ai:mapping/21v_vector_candidates.sql", "ai:mapping/21_propose_ai.sql",
@@ -44,17 +47,19 @@ def stages(dataset):
         "smoke": ["tests/smoke.sql"],
         "test": {"demo":   ["tests/test_core.sql", "tests/test_readiness.sql", "tests/test_mapping.sql", "tests/test_mapping_demo.sql",
                             "tests/test_ai_isolation.sql", "tests/test_mapping_ai.sql", "tests/test_ai_outputs.sql", "tests/test_synthetic.sql",
-                            "tests/test_claims_demo.sql"],
+                            "tests/test_loop.sql", "tests/test_loop_sim.sql", "tests/test_claims_demo.sql"],
                  "criteo": ["tests/test_core.sql", "tests/test_readiness.sql", "tests/test_mapping.sql", "tests/test_ai_isolation.sql",
-                            "tests/test_ai_outputs.sql", "tests/test_claims_criteo.sql"],
+                            "tests/test_ai_outputs.sql", "tests/test_loop.sql", "tests/test_claims_criteo.sql"],
                  "custom": ["tests/test_core.sql", "tests/test_readiness.sql", "tests/test_mapping.sql", "tests/test_ai_isolation.sql",
-                            "tests/test_ai_outputs.sql"]}.get(dataset, []),
+                            "tests/test_ai_outputs.sql", "tests/test_loop.sql"]}.get(dataset, []),
         "ai_all": ai_all,
         # the build snapshots for the AI isolation tests, then the AI stage (run by the verify job)
         "verify_ai": ["tests/00_snapshot.sql"] + ai_all,
         # Start here notebook: the gate alone, the mapping proposals without channel tags or the setup agent, the build.
         "gate": ["mapping/10_map.sql", "readiness/10_gate.sql"],
         "propose": ["mapping/20_propose_lexical.sql", "ai:mapping/21_propose_ai.sql", "mapping/22_auto_approve.sql"],
+        "accept": ["loop/15_accept.sql"],
+        "cancel": ["loop/16_cancel.sql"],
     }
     s["build"] = s["core"] + s["smoke"]
     return s
@@ -243,6 +248,9 @@ class Runner:
             if self.P["enable_vector_search"].strip().lower() != "true":  # optional and off by default: no skip line, no log row
                 files = [f for f in files if f != "ai:mapping/21v_vector_candidates.sql"]
         for f in files:
+            if f == "tests/test_loop_sim.sql" and not self.exists("sim_reader_summary"):
+                self.say("S1, S2 skipped: sim_reader_summary not found (run scripts/test_loop.sh, then next_dollar_simulate)")
+                continue
             is_ai = f.startswith("ai:")
             f = f[3:] if is_ai else f
             if is_ai:
