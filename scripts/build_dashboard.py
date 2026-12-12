@@ -399,10 +399,13 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--dataset", choices=sorted(DATASETS), default="custom")
     ap.add_argument("--primary", choices=["value", "booked"], default=None)
+    ap.add_argument("--maturity-days", type=int, default=None, help="resolved maturity_days (default: the dataset's)")
     ap.add_argument("--currency", default=None, help="ISO 4217 code, or none for plain numbers")
     ap.add_argument("--sql", action="store_true")
     a = ap.parse_args()
     set_currency(a.currency or DATASETS[a.dataset]["currency"])
+    if a.maturity_days is not None:
+        DATASETS[a.dataset]["maturity_days"] = a.maturity_days
     d = build(a.dataset, a.primary or DATASETS[a.dataset]["primary"])
     if a.sql:
         for ds in d["datasets"]:

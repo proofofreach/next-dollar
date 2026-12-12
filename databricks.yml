@@ -1,33 +1,40 @@
 # Next dollar: check that the inputs are fit to plan on, map CRM campaigns to ad campaigns, reconcile platform-reported vs
 # booked conversions, then ask Genie where the next dollar should go.
 #
-#   databricks bundle deploy -t demo          # synthetic B2B sample with planted answers (default)
-#   databricks bundle run next_dollar_build -t demo
-#   databricks bundle run next_dollar_verify -t demo   # full test and claims suite, AI proposals and the Genie eval, on demand
-#   databricks bundle run next_dollar_setup -t demo    # AI helpers only: mapping proposals, channel tags, setup drafts
-#   scripts/test_gate.sh                               # gate test: the messy target must fail at readiness_gate
+#   scripts/install.sh demo                             # resolve and save catalog, schema and warehouse, deploy, build
+#   databricks bundle run next_dollar_build -t demo     # build again (the saved values need no --var)
+#   databricks bundle run next_dollar_verify -t demo    # full test and claims suite, AI proposals and the Genie eval, on demand
+#   databricks bundle run next_dollar_setup -t demo     # AI helpers only: mapping proposals, channel tags, setup drafts
+#   scripts/test_gate.sh                                # gate test: the messy target must fail at readiness_gate
 #
-# The Genie agent definition names tables by catalog.schema, so regenerate it if you change those variables:
-#   python scripts/build_genie.py --catalog <catalog> --schema <schema> --dataset demo > resources/genie/demo.geniespace.json
+# The Genie agent and dashboard definitions are build output in resources/generated/. A plain `databricks bundle deploy`
+# needs `scripts/generate.sh <target>` first; scripts/install.sh runs it for you.
 
 bundle:
   name: next-dollar
 
 variables:
+  # The three values you may need to set. scripts/install.sh detects them and saves them in
+  # .databricks/bundle/<target>/variable-overrides.json; --catalog, --schema and --warehouse override them.
   catalog:
     description: Unity Catalog catalog for all tables and functions.
     default: workspace
   schema:
     description: Schema for all tables and functions.
     default: next_dollar_demo
+  warehouse_id:
+    description: SQL warehouse for the build job, the alerts, the dashboard and the Genie agent.
+    lookup:
+      warehouse: Serverless Starter Warehouse
+  # Optional. The defaults work. See docs/configuration.md.
   dataset:
     description: "Input source: demo (synthetic), criteo (case study) or custom (your own input_* tables). Set by the target, which also picks the load task."
     default: demo
   primary_outcome:
-    description: "What plans optimize and score on by default: value (booked value) or booked (booked conversions). Use booked if value is NULL in your booked table."
+    description: "What plans optimize and score on by default: value (booked value), booked (booked conversions) or auto (value when mapped booked value is above 0, else booked)."
     default: value
   maturity_days:
-    description: Newest days left out of economics and plans, because booked outcomes are not complete yet.
+    description: "Newest days left out of economics and plans, because booked outcomes are not complete yet. auto = a coarse scan of eight cutoffs (docs/readiness.md); set the number when you know your lag."
     default: 45
   platform_label:
     description: Word for the platform count in brief text.
@@ -41,10 +48,6 @@ variables:
   currency:
     description: 'ISO 4217 code of spend and booked value (one currency; nothing is converted), or none for unitless cost. Used in brief text. Regenerate the dashboard and Genie JSON with --currency if you change it.'
     default: USD
-  warehouse_id:
-    description: SQL warehouse for the build job, the alerts, the dashboard and the Genie agent.
-    lookup:
-      warehouse: Serverless Starter Warehouse
   # Readiness gate thresholds (hard checks; see docs/readiness.md).
   min_match_rate:
     description: "Hard check: share of booked outcome (mature window) that maps to a spend campaign."
@@ -111,35 +114,10 @@ variables:
     default: "false"
 
 resources:
-  # The readiness gate: input checks as pipeline expectations. Hard checks use ON VIOLATION FAIL UPDATE, so a failed
-  # check fails the pipeline update, the readiness_gate task and the build job before gold runs. Only the build job
-  # starts it. Free Edition runs one pipeline of each type at a time: run one install at a time.
-  pipelines:
-    next_dollar_readiness:
-      name: next-dollar readiness (${bundle.target})
-      serverless: true
-      continuous: false
-      development: true
-      catalog: ${var.catalog}
-      schema: ${var.schema}
-      # A failed expectation must fail the update at once. Without this the pipeline retries the update.
-      configuration:
-        pipelines.numUpdateRetryAttempts: "0"
-      libraries:
-        - file: { path: ./src/readiness/pipeline/readiness.sql }
-      # Defaults for a manual run; the build job pushes its own parameter values down to the pipeline task.
-      parameters:
-        maturity_days: ${var.maturity_days}
-        primary_outcome: ${var.primary_outcome}
-        booked_label: ${var.booked_label}
-        value_label: ${var.value_label}
-        min_match_rate: ${var.min_match_rate}
-        min_date_coverage: ${var.min_date_coverage}
-        min_period_days: ${var.min_period_days}
-        tieout_tolerance: ${var.tieout_tolerance}
-
+  # The readiness gate is the SQL file task readiness_gate (src/readiness/10_gate.sql) in next_dollar_build. Its last
+  # statement raises an error that names every failed hard check, so the build stops before the model.
   jobs:
-    # Default install, as SQL file tasks on the SQL warehouse plus one pipeline task: inputs, campaign map, readiness gate,
+    # Default install, as SQL file tasks on the SQL warehouse: inputs, campaign map, readiness gate,
     # model, planning functions, stored scenarios and brief (and truth scoring on demo), then a smoke test. Everything
     # the dashboard and the Genie agent read is built here. No task calls an AI function. Each target adds its own
     # load_inputs task (see targets). The tasks form one chain on purpose: on a small warehouse, parallel SQL file tasks
@@ -179,7 +157,7 @@ resources:
           sql_task: { warehouse_id: "${var.warehouse_id}", file: { path: ./src/mapping/10_map.sql } }
         - task_key: readiness_gate
           depends_on: [{ task_key: mapping }]
-          pipeline_task: { pipeline_id: "${resources.pipelines.next_dollar_readiness.id}" }
+          sql_task: { warehouse_id: "${var.warehouse_id}", file: { path: ./src/readiness/10_gate.sql } }
         - task_key: gold
           depends_on: [{ task_key: readiness_gate }]
           sql_task: { warehouse_id: "${var.warehouse_id}", file: { path: ./src/core/20_gold.sql } }
@@ -215,7 +193,7 @@ resources:
             notebook_path: ./src/run_sql.py
             base_parameters: { stage: ai_all }
 
-    # On demand (CI, maintainers): AI proposals, then the full test and claims suite against the built tables, then
+    # On demand (CI, maintainers): build snapshots and AI proposals, then the full test and claims suite against the built tables, then
     # the Genie eval. Tasks do not retry: a failed test must fail the run once.
     #   databricks bundle run next_dollar_verify -t demo
     next_dollar_verify:
@@ -227,7 +205,7 @@ resources:
           disable_auto_optimization: true
           notebook_task:
             notebook_path: ./src/run_sql.py
-            base_parameters: { stage: ai_all }
+            base_parameters: { stage: verify_ai }
         - task_key: run_tests
           depends_on: [{ task_key: ai_proposals }]
           max_retries: 0
@@ -296,7 +274,7 @@ resources:
   dashboards:
     next_dollar_dashboard:
       display_name: Where should the next dollar go? (${bundle.target})
-      file_path: ./resources/dashboards/${bundle.target}.lvdash.json
+      file_path: ./resources/generated/${bundle.target}.lvdash.json
       warehouse_id: ${var.warehouse_id}
       dataset_catalog: ${var.catalog}
       dataset_schema: ${var.schema}
@@ -306,7 +284,7 @@ resources:
       title: "Next dollar: budget questions (${bundle.target})"
       description: Reconcile platform counts with your books and ask where the next dollar should go. Budget what-ifs and decision briefs run governed functions live.
       warehouse_id: ${var.warehouse_id}
-      file_path: ./resources/genie/${bundle.target}.geniespace.json
+      file_path: ./resources/generated/${bundle.target}.geniespace.json
 
 targets:
   demo:
@@ -317,13 +295,11 @@ targets:
           tasks:
             - task_key: load_inputs
               sql_task: { warehouse_id: "${var.warehouse_id}", file: { path: ./src/sample/generate_synthetic.sql } }
-            # The demo dashboard and Genie agent read truth_scores, so truth scoring is part of the build.
+            # The demo dashboard and Genie agent read truth_scores, so truth scoring is part of the build. The file ends with
+            # the demo smoke test (SM9, SM12).
             - task_key: truth_scoring
               depends_on: [{ task_key: smoke_test }]
               sql_task: { warehouse_id: "${var.warehouse_id}", file: { path: ./src/sample/truth_scoring.sql } }
-            - task_key: smoke_test_truth
-              depends_on: [{ task_key: truth_scoring }]
-              sql_task: { warehouse_id: "${var.warehouse_id}", file: { path: ./src/tests/smoke_demo.sql } }
       schemas:
         next_dollar_demo:
           catalog_name: ${var.catalog}
@@ -374,8 +350,8 @@ targets:
     variables:
       schema: next_dollar_custom
       dataset: custom
-      primary_outcome: booked
-      maturity_days: 0
+      primary_outcome: auto
+      maturity_days: auto
       platform_label: platform conversions
       booked_label: booked conversions
       value_label: booked value
@@ -389,8 +365,6 @@ targets:
           tasks:
             - task_key: load_inputs
               sql_task: { warehouse_id: "${var.warehouse_id}", file: { path: ./src/sample/generate_synthetic.sql } }
-      dashboards:
-        next_dollar_dashboard: { file_path: ./resources/dashboards/demo.lvdash.json }
       schemas:
         next_dollar_messy:
           catalog_name: ${var.catalog}

@@ -2,8 +2,7 @@
 # MAGIC %md
 # MAGIC Runs the project's SQL files for one stage on any Spark compute, replacing each `{{name}}` placeholder with the widget's value as a SQL string literal (as a SQL file task does).
 # MAGIC The build job runs the same files as SQL file tasks on the warehouse; the verify job runs the `test` stage here, because the notebook prints every test's pass message.
-# MAGIC Stages: `demo` (synthetic sample), `criteo` (case study; needs the raw file in the `raw` volume), `custom` (nothing to load; checks that your input tables exist), `core` (campaign map, model, metric view, planning functions, brief, scenarios, curve fit; on demo also truth scoring), `smoke` (fast install check), `test` (full suite, run by the verify job), `ai_all` (mapping proposals, channel tags and setup drafts; run by the setup and verify jobs).
-# MAGIC The readiness gate is a Lakeflow pipeline. It cannot run from this notebook; the `core` stage skips it. Run the build job to check your inputs.
+# MAGIC Stages: `demo` (synthetic sample), `criteo` (case study; needs the raw file in the `raw` volume), `custom` (nothing to load; checks that your input tables exist), `core` (campaign map, readiness gate, model, metric view, planning functions, brief, scenarios, curve fit; on demo also truth scoring), `smoke` (fast install check), `test` (full suite, run by the verify job), `ai_all` (mapping proposals, channel tags and setup drafts; run by the setup job), `verify_ai` (the build snapshots of the AI isolation proof, then `ai_all`; run by the verify job).
 # MAGIC Files with the prefix `ai:` call AI Functions. They run only when `enable_ai` is true, their input tables exist and a probe call to the endpoint succeeds. Otherwise the runner prints `AI skipped (...)`, logs a row in `ai_run_log` and goes on. AI output is a proposal: it goes to its own table and changes no plan.
 # MAGIC Each statement's run time is printed and returned in the exit log.
 
@@ -37,10 +36,10 @@ STAGES = {
     "demo": ["sample/generate_synthetic.sql"],
     "criteo": ["criteo/01_bronze.sql", "criteo/02_silver.sql", "criteo/03_to_contract.sql"],
     "custom": ["custom/check_inputs.sql"],  # bring your own input_* tables or views; see docs/input-contract.md
-    "core": ["mapping/10_map.sql", "core/20_gold.sql", "core/30_reconciliation.sql", "core/40_functions.sql", "core/45_brief.sql",
+    "core": ["mapping/10_map.sql", "readiness/10_gate.sql", "core/20_gold.sql", "core/30_reconciliation.sql", "core/40_functions.sql", "core/45_brief.sql",
              "core/50_scenarios.sql", "core/60_response_fit.sql"]
             + (["sample/truth_scoring.sql"] if dataset == "demo" else []),  # the demo dashboard and Genie read truth_scores
-    "smoke": ["tests/smoke.sql"] + (["tests/smoke_demo.sql"] if dataset == "demo" else []),
+    "smoke": ["tests/smoke.sql"],  # on demo, sample/truth_scoring.sql ends with the demo smoke test (SM9, SM12)
     "test": {"demo":   ["tests/test_core.sql", "tests/test_readiness.sql", "tests/test_mapping.sql", "tests/test_mapping_demo.sql", "tests/test_ai_isolation.sql",
                         "tests/test_mapping_ai.sql", "tests/test_ai_outputs.sql", "tests/test_synthetic.sql", "tests/test_claims_demo.sql"],
              "criteo": ["tests/test_core.sql", "tests/test_readiness.sql", "tests/test_mapping.sql", "tests/test_ai_isolation.sql",
@@ -50,6 +49,10 @@ STAGES = {
     "ai_all": ["mapping/20_propose_lexical.sql", "ai:mapping/21v_vector_candidates.sql", "ai:mapping/21_propose_ai.sql", "mapping/22_auto_approve.sql",
                "ai:tagging/10_channel_tags.sql", "ai:setup/10_draft_views.sql"],
 }
+# On demo, the views that only the setup agent and the tests read (raw_*, sample_mapping_truth) come first.
+STAGES["ai_all"] = (["sample/raw_views.sql"] if dataset == "demo" else []) + STAGES["ai_all"]
+# verify_ai: the build snapshots for the AI isolation tests, then the AI stage (run by the verify job).
+STAGES["verify_ai"] = ["tests/00_snapshot.sql"] + STAGES["ai_all"]
 
 
 def literal(v):
@@ -189,7 +192,7 @@ def run_file(f):
         first = next(l for l in stmt.splitlines() if l.strip())
         t0 = time.time()
         out = spark.sql(stmt)
-        rows = out.collect() if f.startswith(("tests/", "custom/", "mapping/")) else []
+        rows = out.collect() if f.startswith(("tests/", "custom/", "mapping/", "readiness/")) else []
         say(f"{time.time() - t0:7.1f}s [{f}] {first[:100]}")
         for row in rows:
             say(f"    {row[0]}")
@@ -200,7 +203,7 @@ NEWEST_RUN_INVALID = f"""select count_if(notes like 'The model output is not val
 
 t_stage = time.time()
 files = STAGES[stage]
-if stage == "ai_all":
+if stage in ("ai_all", "verify_ai"):
     spark.sql(AI_LOG_DDL)  # on custom the setup job can run before the first build
     # Empty output tables, so the tests can read them when a stage is skipped. No AI call.
     for stmt in list(statements(os.path.join(here, "setup/10_draft_views.sql")))[:2]:  # use ...; create table if not exists setup_drafts

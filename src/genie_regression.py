@@ -10,17 +10,24 @@
 import json
 import os
 import re
+import sys
 import time
 
 from databricks.sdk import WorkspaceClient
 
 for k, v in {"catalog": "workspace", "schema": "next_dollar_demo", "dataset": "demo", "target": "demo", "mode": "eval",
-             "llm_endpoint": "databricks-meta-llama-3-3-70b-instruct", "enable_ai": "true", "genie_min_pass_rate": "0.70"}.items():
+             "llm_endpoint": "databricks-meta-llama-3-3-70b-instruct", "enable_ai": "true", "genie_min_pass_rate": "0.70", "currency": ""}.items():
     dbutils.widgets.text(k, v)
-P = {k: dbutils.widgets.get(k) for k in ("catalog", "schema", "dataset", "target", "mode", "llm_endpoint", "enable_ai", "genie_min_pass_rate")}
+P = {k: dbutils.widgets.get(k) for k in ("catalog", "schema", "dataset", "target", "mode", "llm_endpoint", "enable_ai", "genie_min_pass_rate", "currency")}
 CS = f"{P['catalog']}.{P['schema']}"
 here = os.path.dirname(os.path.abspath("genie_regression"))
-space_file = os.path.join(here, "..", "resources", "genie", f"{P['target']}.geniespace.json")
+# The Genie definition is build output (scripts/generate.sh). Build the same definition here from the generator.
+sys.path.insert(0, os.path.join(here, "..", "scripts"))
+import build_genie  # noqa: E402
+
+
+def load_space():
+    return build_genie.build(P["catalog"], P["schema"], P["dataset"], P["currency"] or None)
 w = WorkspaceClient()
 
 
@@ -94,7 +101,7 @@ def generate():
     stage = "genie_regression.py generate"
     if ai_guard(stage):
         dbutils.notebook.exit("skipped")
-    space = json.load(open(space_file))
+    space = load_space()
     parents = [(b["id"], b["question"][0], b["answer"][0]["content"][0]) for b in space["benchmarks"]["questions"] if b["id"][:1] in ("a", "e")]
     spark.createDataFrame(parents, "parent_id string, parent_question string, expected_sql string").createOrReplaceTempView("genie_parents")
     held = ("Rewrite this business question three times for a marketing analyst audience. Keep exactly the same meaning, the same numbers, "
@@ -168,7 +175,7 @@ def evaluate():
     print(f"eval run {run_id}: {run.get('eval_run_status')}, {run.get('num_correct')} of {run.get('num_questions')} judged correct")
 
     # Regression parents and trap families (T1, T2, T3) from the committed definition.
-    space = json.load(open(space_file))
+    space = load_space()
     qtext = {b["id"]: b["question"][0] for b in space["benchmarks"]["questions"]}
     seed_ids = sorted(i for i in qtext if i.startswith("e"))
     family = {i: ("T1", "T2", "T3")[n] for n, i in enumerate(seed_ids)}

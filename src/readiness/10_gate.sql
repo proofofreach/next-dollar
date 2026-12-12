@@ -1,27 +1,24 @@
--- Readiness gate: the input checks, as a Lakeflow pipeline (next-dollar readiness). The build job runs it after the
--- mapping task and before gold. See docs/readiness.md.
+-- Readiness gate: the input checks, as SQL on the warehouse. The build job runs this file as the readiness_gate task,
+-- after the mapping task and before gold. The runner (src/nd_runner.py) runs it in the core and gate stages. See
+-- docs/readiness.md.
 --
 -- readiness_measures  one row: every measured value and every threshold as a column (the validation-table pattern).
--- readiness_gate      the same row, with one named expectation per check. Hard checks use ON VIOLATION FAIL UPDATE, so
---                     a failed hard check fails the pipeline update, the readiness_gate job task and the build job.
--- readiness_report    one row per check, for people, the dashboard, Genie and the alerts. It has no expectation, so it
---                     is written even when the gate fails.
---
--- Pipeline files differ from the SQL file tasks: a pipeline does not replace double-brace placeholders. It reads job
--- parameters with named-parameter syntax (:name); the build job pushes its parameters down to the pipeline task, and
--- the pipeline resource holds defaults for a manual run. Values arrive as strings. The pipeline's catalog and schema
--- are the target's, so table names are unqualified. The pass condition of each check in readiness_report is the same
--- expression as its constraint in readiness_gate.
+-- readiness_report    one row per check, for people, the dashboard, Genie and the alerts. It is written before the gate
+--                     statement, so it holds the result also when the gate fails.
+-- The last statement is the gate. It raises an error that names every failed hard check, so the task and the build job
+-- fail before the model is built. Without a failure it returns one line: the pass and warn counts.
+-- Double-brace placeholders are job parameters; each becomes a SQL string literal. Tables are named relative to the schema set here.
+use identifier({{catalog}} || '.' || {{schema}});
 
-CREATE OR REFRESH MATERIALIZED VIEW readiness_measures
+create or replace table readiness_measures
 COMMENT 'One row: every input-check measure and its threshold. Read readiness_report instead; this is the validation table behind it.'
 AS
 WITH prm AS (
-  SELECT CAST(:maturity_days AS INT) AS maturity_days, :primary_outcome AS primary_outcome,
-         CASE WHEN :primary_outcome = 'value' THEN :value_label ELSE :booked_label END AS outcome_label,
-         :booked_label AS booked_label,
-         CAST(:min_match_rate AS DOUBLE) AS min_match_rate, CAST(:min_date_coverage AS DOUBLE) AS min_date_coverage,
-         CAST(:min_period_days AS INT) AS min_period_days, CAST(:tieout_tolerance AS DOUBLE) AS tieout_tolerance
+  -- primary_outcome and maturity_days may be 'auto'; they are resolved below (res, mat).
+  SELECT lower(trim({{maturity_days}})) AS maturity_param, lower(trim({{primary_outcome}})) AS primary_param,
+         {{value_label}} AS value_label, {{booked_label}} AS booked_label,
+         CAST({{min_match_rate}} AS DOUBLE) AS min_match_rate, CAST({{min_date_coverage}} AS DOUBLE) AS min_date_coverage,
+         CAST({{min_period_days}} AS INT) AS min_period_days, CAST({{tieout_tolerance}} AS DOUBLE) AS tieout_tolerance
 ),
 sp AS (SELECT campaign_id, date, spend FROM input_spend),
 pl AS (SELECT campaign_id, date, conversions, value FROM input_platform_conversions),
@@ -41,14 +38,62 @@ b_agg AS (
          count_if(conversions < 0 OR value < 0) AS neg_rows, max(date) AS last_any
   FROM bk
 ),
-c AS (
+c0 AS (
   SELECT prm.*, s.n_spend_rows, p.n_platform_rows, b.n_booked_rows,
          s.null_rows + p.null_rows + b.null_rows AS null_key_rows,
          s.neg_rows + p.neg_rows + b.neg_rows AS negative_rows,
          greatest(s.last_any, p.last_any, b.last_any) AS last_day,
-         date_sub(greatest(s.last_any, p.last_any, b.last_any), prm.maturity_days) AS cutoff,
          s.spend_first_date, s.spend_last_date
   FROM prm CROSS JOIN s_agg s CROSS JOIN p_agg p CROSS JOIN b_agg b
+),
+-- maturity_days = auto: a coarse scan of eight cutoffs (the last day minus N days). For each N, the immature_cohorts
+-- ratio at that cutoff and the days with spend up to it. The smallest N with a ratio of at least 0.90 and enough days
+-- wins; else the N with the highest ratio among those with enough days; with no platform conversions, 0.
+dly AS (
+  SELECT date, sum(pc) AS pc, sum(bc) AS bc, sum(sp) AS sp
+  FROM (SELECT date, conversions AS pc, 0D AS bc, 0D AS sp FROM pl
+        UNION ALL SELECT date, 0D, conversions, 0D FROM bk WHERE campaign_id IS NOT NULL
+        UNION ALL SELECT date, 0D, 0D, spend FROM sp)
+  WHERE date IS NOT NULL
+  GROUP BY date
+),
+scan AS (
+  SELECT n.n,
+         CASE WHEN count_if(d.sp > 0 AND d.date <= date_sub(c0.last_day, n.n)) >= 42 THEN
+           (sum(CASE WHEN d.date > date_sub(c0.last_day, n.n + 14) AND d.date <= date_sub(c0.last_day, n.n) THEN d.bc END)
+            / sum(CASE WHEN d.date > date_sub(c0.last_day, n.n + 14) AND d.date <= date_sub(c0.last_day, n.n) THEN d.pc END))
+           / nullif(sum(CASE WHEN d.date <= date_sub(c0.last_day, n.n + 14) THEN d.bc END)
+                    / sum(CASE WHEN d.date <= date_sub(c0.last_day, n.n + 14) THEN d.pc END), 0) END AS ratio,
+         count_if(d.sp > 0 AND d.date <= date_sub(c0.last_day, n.n)) AS days_n
+  FROM (SELECT explode(array(0, 7, 14, 21, 30, 45, 60, 90)) AS n) n CROSS JOIN c0 CROSS JOIN dly d
+  GROUP BY n.n
+),
+pcv AS (SELECT coalesce(sum(conversions), 0) AS platform_total FROM pl),
+mat AS (
+  SELECT coalesce(
+           CASE WHEN max(pcv.platform_total) = 0 THEN 0 END,
+           min(scan.n) FILTER (WHERE scan.ratio >= 0.90 AND scan.days_n >= prm.min_period_days),
+           max_by(scan.n, scan.ratio) FILTER (WHERE scan.ratio IS NOT NULL AND scan.days_n >= prm.min_period_days),
+           0) AS auto_days,
+         concat_ws(', ', transform(array_sort(collect_list(named_struct('n', scan.n, 'r', scan.ratio))),
+                                   x -> concat(x.n, ' d ', coalesce(concat(format_number(100 * x.r, 0), '%'), 'n/a')))) AS scan_text
+  FROM scan CROSS JOIN prm CROSS JOIN pcv
+),
+res AS (
+  SELECT CASE WHEN prm.primary_param = 'auto'
+              THEN CASE WHEN (SELECT coalesce(sum(value), 0) FROM bk WHERE campaign_id IS NOT NULL) > 0 THEN 'value' ELSE 'booked' END
+              ELSE prm.primary_param END AS primary_outcome,
+         CASE WHEN prm.primary_param = 'auto' THEN 'auto' ELSE 'set' END AS primary_outcome_source,
+         CASE WHEN prm.maturity_param = 'auto' THEN mat.auto_days ELSE CAST(prm.maturity_param AS INT) END AS maturity_days,
+         CASE WHEN prm.maturity_param = 'auto' THEN 'auto' ELSE 'set' END AS maturity_source,
+         mat.scan_text AS maturity_scan
+  FROM prm CROSS JOIN mat
+),
+c AS (
+  SELECT c0.*, res.*,
+         CASE WHEN res.primary_outcome = 'value' THEN c0.value_label ELSE c0.booked_label END AS outcome_label,
+         date_sub(c0.last_day, res.maturity_days) AS cutoff
+  FROM c0 CROSS JOIN res
 ),
 -- Spend per day: coverage and the mature window.
 sd AS (SELECT date, sum(spend) AS spend FROM sp WHERE date IS NOT NULL GROUP BY date),
@@ -112,29 +157,29 @@ SELECT
   camp.paused_campaigns, CAST(coalesce(camp.paused_spend, 0) / nullif(camp.mature_spend, 0) AS DOUBLE) AS paused_spend_share,
   unm.unmatched_booked_campaigns, autom.auto_approved_mappings,
   c.min_match_rate, c.min_date_coverage, c.min_period_days, c.tieout_tolerance,
-  c.primary_outcome, c.outcome_label, c.booked_label
+  c.primary_outcome, c.outcome_label, c.booked_label,
+  c.primary_outcome_source, c.maturity_days, c.maturity_source, c.maturity_scan
 FROM c CROSS JOIN days CROSS JOIN mr CROSS JOIN tie CROSS JOIN camp CROSS JOIN lagw CROSS JOIN unm CROSS JOIN autom;
 
-CREATE OR REFRESH MATERIALIZED VIEW readiness_gate (
-  CONSTRAINT inputs_not_empty           EXPECT (n_spend_rows > 0 AND n_platform_rows > 0 AND n_booked_rows > 0) ON VIOLATION FAIL UPDATE,
-  CONSTRAINT no_null_keys               EXPECT (null_key_rows = 0) ON VIOLATION FAIL UPDATE,
-  CONSTRAINT no_negative_values         EXPECT (negative_rows = 0) ON VIOLATION FAIL UPDATE,
-  CONSTRAINT booked_match_rate_ok       EXPECT (coalesce(booked_match_rate, 0) >= min_match_rate) ON VIOLATION FAIL UPDATE,
-  CONSTRAINT date_coverage_ok           EXPECT (coalesce(date_coverage, 0) >= min_date_coverage) ON VIOLATION FAIL UPDATE,
-  CONSTRAINT time_window_ok             EXPECT (coalesce(period_days, 0) >= min_period_days) ON VIOLATION FAIL UPDATE,
-  CONSTRAINT crm_tieout_ok              EXPECT (tieout_rows = 0 OR coalesce(tieout_max_rel_diff, 1e9) <= tieout_tolerance) ON VIOLATION FAIL UPDATE,
-  CONSTRAINT spend_without_bookings_low EXPECT (coalesce(spend_no_booking_share, 0) <= 0.10),
-  CONSTRAINT cohorts_look_mature        EXPECT (lag_recent_ratio IS NULL OR lag_recent_ratio >= 0.80),
-  CONSTRAINT no_paused_campaigns        EXPECT (paused_campaigns = 0),
-  CONSTRAINT no_unmatched_booked        EXPECT (unmatched_booked_campaigns = 0),
-  CONSTRAINT no_auto_approved_mappings  EXPECT (auto_approved_mappings = 0)
-)
-COMMENT 'The gate. Hard checks fail the pipeline update, so the build job stops before the model is built. Read readiness_report for the result of each check.'
-AS SELECT * FROM readiness_measures;
-
-CREATE OR REFRESH MATERIALIZED VIEW readiness_report
-COMMENT 'One row per input check of the last build: severity (hard or soft), measured value, threshold, status (pass, warn, fail) and a plain-language detail. Written even when the gate fails. Hard failures stop the build.'
+create or replace table readiness_report
+COMMENT 'One row per input check of the last build: severity (hard or soft), measured value, threshold, status (pass, warn, fail), a plain-language detail and, when the check does not pass, the next step. Written even when the gate fails. The last statement of this file fails the build task when a hard check fails.'
 AS
+SELECT r.*,
+       CASE WHEN r.status = 'pass' THEN CAST(NULL AS STRING) ELSE CASE r.check_id
+         WHEN 'inputs_not_empty' THEN 'Fix the view or table that is empty. Check its filters and dates.'
+         WHEN 'no_null_keys' THEN 'Fill or drop the rows with no campaign_id or date in your view.'
+         WHEN 'no_negative_values' THEN 'Find refunds or corrections stored as negative rows. Net them per day, or drop them.'
+         WHEN 'booked_match_rate' THEN 'Map the large campaigns in unmatched_campaigns (side booked_no_spend) in step 4 of the Start here notebook, or mark them not paid.'
+         WHEN 'date_coverage' THEN 'Find the missing days in input_spend. A connector gap or a date filter is the usual cause.'
+         WHEN 'time_window' THEN 'Load more history, or lower maturity_days if your booked outcomes arrive sooner.'
+         WHEN 'crm_tieout' THEN 'Compare your booked view with the CRM report. Look for a filter, a stage rule or a date rule that differs.'
+         WHEN 'spend_without_bookings' THEN 'Read unmatched_campaigns (side spend_no_booked). Map the campaigns whose booked outcomes sit under another ID.'
+         WHEN 'immature_cohorts' THEN 'Raise maturity_days, or set it to auto, so that plans leave out the days whose booked outcomes are not complete.'
+         WHEN 'paused_campaigns' THEN 'Check in the ad platform whether these campaigns ended. If they will not run again, leave them out of input_spend.'
+         WHEN 'unmatched_queue' THEN 'Tick the mapping proposals in step 4 of the Start here notebook, or mark the campaigns not paid.'
+         WHEN 'auto_approved_mappings' THEN 'Review the campaign_map rows approved by auto:, or clear map_auto_approve_threshold.'
+       END END AS next_step
+FROM (
 SELECT 'inputs_not_empty' AS check_id, 'hard' AS severity,
        CAST(least(n_spend_rows, n_platform_rows, n_booked_rows) AS DOUBLE) AS value, 1D AS threshold,
        CASE WHEN n_spend_rows > 0 AND n_platform_rows > 0 AND n_booked_rows > 0 THEN 'pass' ELSE 'fail' END AS status,
@@ -157,7 +202,7 @@ FROM readiness_measures
 UNION ALL
 SELECT 'booked_match_rate', 'hard', booked_match_rate, min_match_rate,
        CASE WHEN coalesce(booked_match_rate, 0) >= min_match_rate THEN 'pass' ELSE 'fail' END,
-       concat(format_number(100 * coalesce(booked_match_rate, 0), 1), '% of booked ', outcome_label,
+       concat(format_number(100 * coalesce(booked_match_rate, 0), 1), '% of ', case when lower(outcome_label) like 'booked %' then outcome_label else concat('booked ', outcome_label) end,
               ' in the mature window map to a spend campaign. The minimum is ', format_number(100 * min_match_rate, 0), '%.'),
        as_of_date, mature_through
 FROM readiness_measures
@@ -186,16 +231,18 @@ FROM readiness_measures
 UNION ALL
 SELECT 'spend_without_bookings', 'soft', spend_no_booking_share, 0.10D,
        CASE WHEN coalesce(spend_no_booking_share, 0) <= 0.10 THEN 'pass' ELSE 'warn' END,
-       concat(format_number(100 * coalesce(spend_no_booking_share, 0), 1), '% of mature spend went to campaigns with no mapped booked ',
-              booked_label, '. The warning level is above 10%.'),
+       concat(format_number(100 * coalesce(spend_no_booking_share, 0), 1), '% of mature spend went to campaigns with no mapped ',
+              case when lower(booked_label) like 'booked %' then booked_label else concat('booked ', booked_label) end, '. The warning level is above 10%.'),
        as_of_date, mature_through
 FROM readiness_measures
 UNION ALL
 SELECT 'immature_cohorts', 'soft', lag_recent_ratio, 0.80D,
        CASE WHEN lag_recent_ratio IS NULL OR lag_recent_ratio >= 0.80 THEN 'pass' ELSE 'warn' END,
-       CASE WHEN lag_recent_ratio IS NULL THEN 'Not measured: the mature window has fewer than 42 days with spend, or no platform conversions.'
-            ELSE concat('The booked share of the newest 14 mature days is ', format_number(100 * lag_recent_ratio, 0),
-                        '% of the booked share of the earlier mature days. The warning level is below 80%.') END,
+       concat('maturity_days = ', maturity_days, ' (', maturity_source, '). ',
+              CASE WHEN maturity_source = 'auto' THEN concat('Ratio by cutoff: ', maturity_scan, '. ') ELSE '' END,
+              CASE WHEN lag_recent_ratio IS NULL THEN 'Not measured: the mature window has fewer than 42 days with spend, or no platform conversions.'
+                   ELSE concat('The booked share of the newest 14 mature days is ', format_number(100 * lag_recent_ratio, 0),
+                               '% of the booked share of the earlier mature days. The warning level is below 80%.') END),
        as_of_date, mature_through
 FROM readiness_measures
 UNION ALL
@@ -208,7 +255,7 @@ FROM readiness_measures
 UNION ALL
 SELECT 'unmatched_queue', 'soft', CAST(unmatched_booked_campaigns AS DOUBLE), 0D,
        CASE WHEN unmatched_booked_campaigns = 0 THEN 'pass' ELSE 'warn' END,
-       concat(unmatched_booked_campaigns, ' CRM campaigns have booked ', booked_label,
+       concat(unmatched_booked_campaigns, ' CRM campaigns have ', case when lower(booked_label) like 'booked %' then booked_label else concat('booked ', booked_label) end,
               ' but no mapped ad campaign. Map them in campaign_map or mark them not_paid. See unmatched_campaigns.'),
        as_of_date, mature_through
 FROM readiness_measures
@@ -217,4 +264,15 @@ SELECT 'auto_approved_mappings', 'soft', CAST(auto_approved_mappings AS DOUBLE),
        CASE WHEN auto_approved_mappings = 0 THEN 'pass' ELSE 'warn' END,
        concat(auto_approved_mappings, ' campaign_map rows were approved by the auto-approve threshold, not by a person.'),
        as_of_date, mature_through
-FROM readiness_measures;
+FROM readiness_measures
+) r;
+
+-- The gate.
+select case when n_fail > 0
+            then raise_error(concat('Readiness gate failed: ', n_fail, ' hard check', case when n_fail > 1 then 's' else '' end, ' (', failed,
+                                    '). The model was not built. Read readiness_report in this schema; docs/readiness.md says what to do for each check.'))
+            else concat('readiness gate pass: ', n_pass, ' pass, ', n_warn, ' warn', case when n_warn > 0 then concat(' (', warned, ')') else '' end) end as readiness_gate
+from (select count_if(status = 'fail') as n_fail, count_if(status = 'pass') as n_pass, count_if(status = 'warn') as n_warn,
+             concat_ws('; ', sort_array(collect_list(case when status = 'fail' then concat(check_id, ': ', detail) end))) as failed,
+             concat_ws(', ', sort_array(collect_list(case when status = 'warn' then check_id end))) as warned
+      from readiness_report);

@@ -2,7 +2,7 @@
 # Gate test: deploy the messy target (the synthetic sample with every planted defect), run its build, and check that
 # the readiness gate stops it and names each defect. Then destroy the target. Exits 0 only if every step holds.
 # Usage (from the repo root): scripts/test_gate.sh
-# Takes about 5 minutes. Run it while no other install runs: Free Edition runs one pipeline of each type at a time.
+# Takes about 3 minutes.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 T=messy
@@ -24,13 +24,20 @@ RUN=$(databricks jobs run-now --json "{\"job_id\": $JOB}" --no-wait -o json | jq
 while :; do
   st=$(databricks jobs get-run "$RUN" -o json 2>/dev/null | jq -r '.state.life_cycle_state // empty')
   [[ "$st" == TERMINATED || "$st" == INTERNAL_ERROR || "$st" == SKIPPED ]] && break
-  sleep 10
+  sleep 3
 done
 RJ=$(databricks jobs get-run "$RUN" -o json)
 result=$(jq -r '.state.result_state' <<<"$RJ")
 failed=$(jq -r '[.tasks[] | select(.state.result_state == "FAILED") | .task_key] | join(",")' <<<"$RJ")
 echo "build result: $result; failed tasks: ${failed:-none}"
 [[ "$result" != SUCCESS && "$failed" == readiness_gate ]]; step "2 build fails at readiness_gate" $?
+
+# 2b. The gate's error text names each failed hard check.
+TRUN=$(jq -r '.tasks[] | select(.task_key == "readiness_gate") | .run_id' <<<"$RJ")
+MSG="$(jq -r '.tasks[] | select(.task_key == "readiness_gate") | .state.state_message // empty' <<<"$RJ") $(databricks jobs get-run-output "$TRUN" -o json 2>/dev/null | jq -r '.error // empty')"
+echo "gate message: ${MSG:0:400}"
+miss=""; for c in booked_match_rate date_coverage no_negative_values no_null_keys; do grep -q "$c" <<<"$MSG" || miss+=" $c"; done
+[[ -z "$miss" ]]; step "2b gate error names the failed checks${miss:+ (missing:$miss)}" $?
 
 # 3. readiness_report shows the planted defects (docs/readiness.md, D1-D7).
 REPORT=$(DBSQL_SCHEMA=$SCHEMA scripts/dbsql "select check_id, status, value from readiness_report order by check_id")

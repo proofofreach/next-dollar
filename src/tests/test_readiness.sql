@@ -1,5 +1,5 @@
 -- Readiness gate tests, run on every dataset by the verify job. Each statement returns one row and raises an error on
--- failure. The pass message includes the measured value. The gate itself runs in the build (pipeline task readiness_gate).
+-- failure. The pass message includes the measured value. The gate itself runs in the build (SQL task readiness_gate, src/readiness/10_gate.sql).
 -- Double-brace placeholders are job parameters; each becomes a SQL string literal. Tables are named relative to the schema set here.
 use identifier({{catalog}} || '.' || {{schema}});
 
@@ -39,9 +39,9 @@ cross join (
            (select min(date) from input_spend where spend > 0) as first_spend,
            (select max(date) from input_spend where spend > 0) as last_spend
   ),
-  c as (select d.*, date_sub(d.last_day, cast({{maturity_days}} as int)) as cutoff from d),
+  c as (select d.*, date_sub(d.last_day, (select maturity_days from run_settings)) as cutoff from d),
   b as (
-    select case when {{primary_outcome}} = 'value' then b.value else b.conversions end as u, e.source_campaign_id, e.map_method
+    select case when (select primary_outcome from run_settings) = 'value' then b.value else b.conversions end as u, e.source_campaign_id, e.map_method
     from input_booked_conversions b
     left join campaign_map_effective e on e.crm_campaign_id = b.campaign_id
     cross join c
@@ -56,20 +56,22 @@ cross join (
 ) t
 cross join (select period_days from run_settings) s;
 
--- RD4. Status agrees with value and threshold for the three threshold checks; readiness_gate has one row.
+-- RD4. Status agrees with value and threshold for the three threshold checks; readiness_measures has one row.
 select case when count_if((coalesce(value, 0) >= threshold) <> (status = 'pass')) > 0
               then raise_error(concat('RD4 status disagrees with value and threshold: ',
                                       concat_ws('; ', collect_list(concat(check_id, ' ', value, ' ', threshold, ' ', status)))))
-            when (select count(*) from readiness_gate) <> 1 then raise_error('RD4 readiness_gate does not have one row')
+            when (select count(*) from readiness_measures) <> 1 then raise_error('RD4 readiness_measures does not have one row')
             else concat('RD4 pass: ', concat_ws('; ', collect_list(concat(check_id, ' ', round(value, 4), ' vs ', threshold, ' ', status))),
-                        '; readiness_gate 1 row') end as rd4_status
+                        '; readiness_measures 1 row') end as rd4_status
 from readiness_report
 where check_id in ('booked_match_rate', 'date_coverage', 'time_window');
 
--- RD5. Wording guard: no detail calls a number real or true (same regex as C14).
+-- RD5. Wording guard: no detail calls a number real or true (same regex as C14), and no detail says "booked booked".
 select case when count_if(detail rlike '(?i)\\b(real|true)\\b') > 0
             then raise_error(concat('RD5 detail uses real or true: ', max(detail) filter (where detail rlike '(?i)\\b(real|true)\\b')))
-            else concat('RD5 pass: ', count(*), ' details, none says real or true') end as rd5_wording
+            when count_if(lower(detail) like '%booked booked%') > 0
+            then raise_error(concat('RD5 detail says booked booked: ', max(detail) filter (where lower(detail) like '%booked booked%')))
+            else concat('RD5 pass: ', count(*), ' details, none says real or true or booked booked') end as rd5_wording
 from readiness_report;
 
 -- RD6. Demo only: unmatched_queue warns with 4 campaigns; every other check passes.
@@ -79,4 +81,12 @@ select case when {{dataset}} <> 'demo' then 'RD6 skipped: demo only'
             then raise_error(concat('RD6 demo statuses: ', concat_ws(', ', collect_list(concat(check_id, ' ', status, ' ', value)))))
             else concat('RD6 pass: unmatched_queue warn with 4 campaigns; 11 checks pass; booked match rate ',
                         round(max(value) filter (where check_id = 'booked_match_rate'), 4)) end as rd6_demo
+from readiness_report;
+
+-- RD7. Every check that fails or warns has a next step; no next step says real or true.
+select case when count_if(status <> 'pass' and coalesce(next_step, '') = '') > 0
+              then raise_error(concat('RD7 checks with no next step: ', concat_ws(', ', collect_list(check_id) filter (where status <> 'pass' and coalesce(next_step, '') = ''))))
+            when count_if(next_step rlike '(?i)\\b(real|true)\\b') > 0 then raise_error('RD7 a next step says real or true')
+            when count_if(status = 'pass' and next_step is not null) > 0 then raise_error('RD7 a passing check has a next step')
+            else concat('RD7 pass: ', count_if(status <> 'pass'), ' checks that do not pass, each with a next step') end as rd7_next_step
 from readiness_report;

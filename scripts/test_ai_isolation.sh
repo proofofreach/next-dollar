@@ -2,7 +2,7 @@
 # AI isolation proof: plans are identical with AI on and off.
 #   1. build with enable_ai=false, copy the five plan objects; 2. run the AI helpers (setup job, AI on);
 #   3. build again with enable_ai=true;                         4. compare each object with its copy, row by row on its
-#      natural key: numbers within 1e-9 relative, other columns exactly (iso_check_sql, src/core/50_scenarios.sql).
+#      natural key: numbers within 1e-9 relative, other columns exactly (iso_check_sql, src/tests/00_snapshot.sql).
 # The copies (iso_off_*) are dropped at exit, also on failure.
 # Usage (from the repo root, after scripts/install.sh <target>): scripts/test_ai_isolation.sh [target, default demo]
 # Exits 1 on any difference. Run it while no other install runs.
@@ -32,6 +32,8 @@ OBJECTS="campaign_daily campaign_economics rebalance_plan scenario_summary brief
 cleanup() { for o in $OBJECTS; do q "drop table if exists iso_off_$o" >/dev/null 2>&1; done; }
 trap cleanup EXIT
 for o in $OBJECTS; do q "create or replace table iso_off_$o as select * from $o" >/dev/null; done
+# The build snapshots and the helper function iso_check_sql (src/tests/00_snapshot.sql); the install does not make them.
+DBSQL_SCHEMA="$SCHEMA" DBSQL_DATASET="$(databricks bundle validate -t "$T" -o json 2>/dev/null | jq -r '.variables.dataset.value')" DBSQL_ENABLE_AI=false scripts/dbsql -f src/tests/00_snapshot.sql >/dev/null 2>&1 || { echo "snapshot failed"; exit 1; }
 echo "=== 2. AI helpers (next_dollar_setup, enable_ai=true) ==="
 t2=$(q "select cast(current_timestamp() as string)" | tail -1)
 r=$(run_job next_dollar_setup '{"enable_ai": "true"}'); echo "setup: $r"; [[ $r == SUCCESS ]] || exit 1

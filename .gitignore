@@ -7,3 +7,4 @@ __pycache__/
 .dashboard_id
 .space_id
 build.log
+resources/generated/
