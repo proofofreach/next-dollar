@@ -10,7 +10,9 @@ SCHEMA=next_dollar_messy
 fail=0
 step() { if [[ $2 -eq 0 ]]; then echo "pass: step $1"; else echo "FAIL: step $1"; fail=1; fi; }
 
-# 1. Deploy. The first deploy fails only on the Genie agent, whose tables do not exist yet.
+# 1. Generate the Genie and dashboard definitions, and deploy. The first deploy fails only on the Genie agent, whose
+#    tables do not exist yet.
+scripts/generate.sh "$T" >/dev/null
 if databricks bundle deploy -t "$T" 2>deploy_messy.err || grep -q "genie_spaces" deploy_messy.err; then
   step "1 deploy -t $T" 0
 else

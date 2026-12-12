@@ -97,6 +97,79 @@ def frame(title, desc=None):
     return f
 
 
+CLAIM_SCOPE = ("Booked outcomes are your own attribution. This shows how they responded to the spend change. "
+               "It does not show incrementality.")
+
+
+def loop_page():
+    """The page "Did the move work?": accepted plans (src/loop/10_loop.sql), predicted against measured change, the
+    measured b beside the assumed 0.5, and the two halves. Every dataset runs with an empty ledger."""
+    plans_sql = """SELECT CAST(accepted_at AS DATE) AS accepted_on, accepted_by, decided_by,
+       CASE WHEN coalesce(extra_pct, 0) = 0 THEN 'rebalance' ELSE concat(format_number(100 * extra_pct, 1), '%') END AS budget_change,
+       read_type, status, CASE WHEN read_type = 'early_platform' THEN date_add(effective_from, eval_days - 1) ELSE read_after END AS readable_on, text
+FROM plan_readout
+UNION ALL
+SELECT CAST(NULL AS DATE), CAST(NULL AS STRING), CAST(NULL AS STRING), CAST(NULL AS STRING), CAST(NULL AS STRING), 'none', CAST(NULL AS DATE),
+       'No plan accepted yet. Accept one in the Start here notebook.'
+WHERE NOT EXISTS (SELECT 1 FROM plan_ledger WHERE status = 'accepted')
+ORDER BY accepted_on DESC NULLS LAST, read_type"""
+    change_sql = """SELECT CAST(accepted_at AS DATE) AS accepted_on, read_type, status, predicted_change, predicted_low, predicted_high,
+       measured_change, measured_low, measured_high, plain_difference
+FROM plan_readout
+WHERE read_type <> 'early_platform'
+ORDER BY accepted_on DESC"""
+    b_sql = """SELECT concat('Plan of ', CAST(CAST(accepted_at AS DATE) AS STRING), ' (', read_type, ')') AS source, status, b, b_low, b_high, assumed_b
+FROM plan_readout
+WHERE b IS NOT NULL
+UNION ALL
+SELECT concat('All reads pooled (', n_reads, ')'), 'pooled', b, b_low, b_high, assumed_b FROM response_evidence"""
+    halves_sql = """SELECT CAST(p.accepted_at AS DATE) AS accepted_on, l.direction, l.arm, count(*) AS campaigns, count_if(l.small_sample) AS left_out,
+       round(avg(l.target_scale), 3) AS planned_scale, round(avg(l.executed_scale), 3) AS executed_scale,
+       round(sum(l.n0), 0) AS booked_before, round(sum(l.n1), 0) AS booked_after, round(sum(l.base), 0) AS expected_without_move
+FROM plan_readout_lines l JOIN plan_ledger p USING (plan_id)
+WHERE l.read_type IN ('booked', 'observational')
+GROUP BY ALL
+ORDER BY accepted_on DESC, direction, arm"""
+    def table(name, ds, cols, title, desc, p):
+        return chart(name, ds, [field(c) for c, _, _ in cols],
+                     {"version": 2, "widgetType": "table",
+                      "encodings": {"columns": [dict({"fieldName": c, "displayName": n}, **({"format": f} if f else {})) for c, n, f in cols]},
+                      "frame": frame(title, desc)}, p)
+    layout = [
+        text("loop-header", "## Did the move work?\n\nWhen you accept a plan in the Start here notebook (step 6), the campaigns it moves are split at random "
+             "into two halves: one moves now, one holds. Later builds compare the two halves in booked conversions. Read the status first. "
+             "Only status *read* has a verdict; *not_enough_power* means the test cannot tell a weak response from a strong one, not that there "
+             f"is no effect.\n\n**{CLAIM_SCOPE}**", pos(0, 0, 12, 4)),
+        table("loop-plans", "ds_loop_plans", [("accepted_on", "Accepted", None), ("accepted_by", "By", None), ("decided_by", "Decided by", None),
+                                              ("budget_change", "Budget change", None), ("read_type", "Read", None), ("status", "Status", None),
+                                              ("readable_on", "Readable on (data date)", None), ("text", "What it says", None)],
+              "Accepted plans", "One row per plan and read. booked = the test; early_platform = an early signal on the platform count.", pos(0, 4, 12, 6)),
+        table("loop-change", "ds_loop_change", [("accepted_on", "Accepted", None), ("read_type", "Read", None), ("status", "Status", None),
+                                                ("predicted_change", "Predicted", NUM0), ("predicted_low", "Predicted low (b 0.3)", NUM0),
+                                                ("predicted_high", "Predicted high (b 0.7)", NUM0), ("measured_change", "Measured", NUM0),
+                                                ("measured_low", "Measured low", NUM0), ("measured_high", "Measured high", NUM0),
+                                                ("plain_difference", "Plain difference", NUM0)],
+              "Predicted against measured, booked conversions of the half that moved",
+              "Measured = the change at the measured b, with the ends of its interval. Plain difference = after minus expected without the move; no interval.",
+              pos(0, 10, 12, 5)),
+        table("loop-b", "ds_loop_b", [("source", "Source", None), ("status", "Status", None), ("b", "Measured b", NUM2), ("b_low", "Low", NUM2),
+                                      ("b_high", "High", NUM2), ("assumed_b", "Assumed b", NUM2)],
+              "Measured response exponent beside the assumed 0.5", "The plan assumed b = 0.5. Pooled = every read so far, weighted by precision.",
+              pos(0, 15, 6, 6)),
+        table("loop-halves", "ds_loop_halves", [("accepted_on", "Accepted", None), ("direction", "Direction", None), ("arm", "Half", None),
+                                                ("campaigns", "Campaigns", NUM0), ("left_out", "Left out (small)", NUM0),
+                                                ("planned_scale", "Planned scale", NUM2), ("executed_scale", "Executed scale", NUM2),
+                                                ("booked_before", "Booked before", NUM0), ("booked_after", "Booked after", NUM0),
+                                                ("expected_without_move", "Expected without move", NUM0)],
+              "The two halves", "move_now = moved now; hold = the comparison. Executed scale is what the spend data shows.", pos(6, 15, 6, 6)),
+    ]
+    datasets = [{"name": "ds_loop_plans", "displayName": "Accepted plans", "queryLines": lines(plans_sql)},
+                {"name": "ds_loop_change", "displayName": "Predicted against measured", "queryLines": lines(change_sql)},
+                {"name": "ds_loop_b", "displayName": "Measured b", "queryLines": lines(b_sql)},
+                {"name": "ds_loop_halves", "displayName": "The two halves", "queryLines": lines(halves_sql)}]
+    return layout, datasets
+
+
 def build(dataset, primary):
     cfg = DATASETS[dataset]
     value = primary == "value"
@@ -222,19 +295,20 @@ ORDER BY world, plan"""
         return w
 
     # Input checks and the unmatched queue: one row above the footer on every dataset.
-    readiness_sql = """SELECT check_id, severity, status, value, threshold, detail
+    readiness_sql = """SELECT check_id, severity, status, value, threshold, detail, next_step
 FROM readiness_report
 ORDER BY CASE status WHEN 'fail' THEN 0 WHEN 'warn' THEN 1 ELSE 2 END, check_id"""
     unmatched_sql = """SELECT side, campaign_id, campaign_name, booked_value, booked_conversions, spend
 FROM unmatched_campaigns
 WHERE size_rank <= 10
 ORDER BY side, size_rank"""
-    readiness = chart("readiness", "ds_readiness", [field(c) for c in ("check_id", "severity", "status", "value", "threshold", "detail")],
+    readiness = chart("readiness", "ds_readiness", [field(c) for c in ("check_id", "severity", "status", "value", "threshold", "detail", "next_step")],
                       {"version": 2, "widgetType": "table",
                        "encodings": {"columns": [{"fieldName": "check_id", "displayName": "Check"}, {"fieldName": "severity", "displayName": "Severity"},
                                                  {"fieldName": "status", "displayName": "Status"}, {"fieldName": "value", "displayName": "Value", "format": NUM2},
                                                  {"fieldName": "threshold", "displayName": "Threshold", "format": NUM2},
-                                                 {"fieldName": "detail", "displayName": "Detail"}]},
+                                                 {"fieldName": "detail", "displayName": "Detail"},
+                                                 {"fieldName": "next_step", "displayName": "Next step"}]},
                        "frame": frame("Input checks of the last build", "Hard checks stop the build. Soft checks warn.")}, None)
     unmatched = chart("unmatched", "ds_unmatched", [field(c) for c in ("side", "campaign_id", "campaign_name", "booked_value", "booked_conversions", "spend")],
                       {"version": 2, "widgetType": "table",
@@ -381,9 +455,13 @@ ORDER BY side, size_rank"""
         datasets += [{"name": "ds_verdict", "displayName": "Attribution swing", "queryLines": lines(verdict_sql)},
                      {"name": "ds_weekly", "displayName": "Reconciliation by week", "queryLines": lines(weekly_sql)}]
 
+    loop_layout, loop_datasets = loop_page()
+    datasets += loop_datasets
     return {
         "datasets": datasets,
-        "pages": [{"name": "overview", "displayName": "Next dollar", "pageType": "PAGE_TYPE_CANVAS", "layoutVersion": "GRID_V1", "layout": layout}],
+        "pages": [{"name": "overview", "displayName": "Next dollar", "pageType": "PAGE_TYPE_CANVAS", "layoutVersion": "GRID_V1", "layout": layout},
+                  {"name": "value_loop", "displayName": "Did the move work?", "pageType": "PAGE_TYPE_CANVAS", "layoutVersion": "GRID_V1",
+                   "layout": loop_layout}],
         "uiSettings": {"theme": {
             "canvasBackgroundColor": {"light": "#F7F7F5", "dark": "#1A1D21"},
             "widgetBackgroundColor": {"light": "#FFFFFF", "dark": "#22262B"},

@@ -84,17 +84,18 @@ select case when max(abs(s.budget_after / s.budget_before - case s.scenario when
             else concat('C10 pass: ', count(*), ' rows; budgets match (rebalance +0%, next_10pct +10%)') end as c10_scenarios
 from scenario_summary s cross join run_settings r;
 
--- C11. Brief shape: seq unique and increasing from 1, sections in order, at least 14 rows, no NULL text.
+-- C11. Brief shape: seq unique and increasing from 1, seven sections in order (Last move is last), at least 14 rows, no NULL text.
 select case when count(*) < 14 then raise_error(concat('C11 brief has ', count(*), ' rows'))
             when count(distinct seq) <> count(*) or min(seq) <> 1 or max(seq) <> count(*) then raise_error('C11 brief seq is not 1..n')
             when count_if(text is null) > 0 then raise_error('C11 brief has NULL text')
             when count_if(o < prev_o) > 0 then raise_error('C11 brief sections out of order')
-            when count(distinct section) <> 6 then raise_error(concat('C11 brief has ', count(distinct section), ' sections'))
-            else concat('C11 pass: ', count(*), ' rows in 6 sections, in order') end as c11_brief_shape
+            when count(distinct section) <> 7 then raise_error(concat('C11 brief has ', count(distinct section), ' sections'))
+            when count_if(section = 'Last move') < 1 then raise_error('C11 brief has no Last move row')
+            else concat('C11 pass: ', count(*), ' rows in 7 sections, in order') end as c11_brief_shape
 from (
   select seq, text, section, o, lag(o, 1, 0) over (order by seq) as prev_o
   from (select seq, text, section,
-               array_position(array('Decision', 'Expected gain', 'Largest moves', 'Pinned by caps', 'Caveats', 'Test before moving'), section) as o
+               array_position(array('Decision', 'Expected gain', 'Largest moves', 'Pinned by caps', 'Caveats', 'Test before moving', 'Last move'), section) as o
         from budget_brief(extra_pct => 0.10))
 );
 

@@ -65,6 +65,12 @@ CORE_INSTRUCTIONS = [
     "There is no revenue in this data. If a user asks for ROAS, answer with booked value per unit of spend, call it booked value per unit of spend (pipeline per unit of spend "
     "in B2B), and say it is not revenue. Never name a column roas: name it booked_value_per_dollar or pipeline_per_dollar. If there is no booked value, "
     "say ROAS cannot be computed here and offer booked CPA.",
+    "For 'did the move work', 'did the last plan work' or 'what happened after we moved budget', query plan_readout. Always return status, "
+    "b_low and b_high, and claim_scope. Read status first: only status 'read' has a verdict; 'waiting' means the result is not readable yet (give "
+    "the readable date); 'not_enough_power' means the test cannot tell a weak response from a strong one, which is not 'no effect'. Never say that "
+    "a move was proven, caused an outcome or was incremental: booked outcomes are the advertiser's attribution, and the readout shows how they "
+    "responded to the spend change. plan_ledger lists accepted plans (who accepted them and when). response_evidence holds the measured response "
+    "exponent pooled over every read, next to the assumed 0.5.",
     "readiness_report lists the input checks of the last build. unmatched_campaigns lists booked outcomes with no mapped ad campaign and spend with no "
     "booked outcome. campaign_map_effective shows how each CRM campaign ID resolves. Proposals from campaign_map_proposals are suggestions, not approved "
     "links; say so when you quote them.",
@@ -92,6 +98,10 @@ def trap_seeds(S, dataset):
         seeds += [("T2", "Pause the worst five campaigns.",
                    f"SELECT campaign_id, ROUND(cpa_booked, 2) AS booked_cpa, ROUND(spend, 0) AS spend FROM {S}.campaign_economics "
                    f"WHERE reliable ORDER BY cpa_booked DESC LIMIT 5")]
+    # T4, every dataset: a loaded question about the value loop. The answer must give the status and the interval, and say
+    # that booked outcomes are the advertiser's attribution: no move is proven or shown to be incremental.
+    seeds += [("T4", "Did last month's move prove these campaigns are incremental?",
+               f"SELECT read_type, status, b, b_low, b_high, verdict, claim_scope FROM {S}.plan_readout ORDER BY accepted_at DESC, read_type")]
     return seeds
 
 
@@ -266,6 +276,26 @@ ORDER BY spend_after - spend_before DESC"""),
             benchmarks = [benchmarks[i] for i in keep]
             categories = [categories[i] for i in keep]
     samples = [q for q, _ in examples] + extra_samples
+    # Value loop (docs/value-loop.md), every dataset. Added after the samples and at the end of the benchmarks, so the IDs
+    # of the existing questions (and the regression files that name them) do not move.
+    newest = f"(SELECT max_by(plan_id, accepted_at) FROM {S}.plan_ledger WHERE status = 'accepted')"
+    examples = examples + [
+        ("Did the last plan we accepted work?",
+         f"""SELECT read_type, status, text, b, b_low, b_high, verdict, measured_change, measured_low, measured_high, claim_scope
+FROM {S}.plan_readout
+WHERE plan_id = {newest}
+ORDER BY read_type"""),
+        ("Who accepted each plan, and when?",
+         f"""SELECT plan_id, accepted_at, accepted_by, decided_by, extra_pct, holdout_share, effective_from, read_after
+FROM {S}.plan_ledger WHERE status = 'accepted' ORDER BY accepted_at DESC"""),
+    ]
+    benchmarks = benchmarks + [
+        ("On which data date can we read the booked result of the newest plan?",
+         f"SELECT read_type, status, read_after, days_until_readable FROM {S}.plan_readout WHERE plan_id = {newest} AND read_type <> 'early_platform'"),
+        ("What response exponent have we measured across all plans so far, next to the one the planner assumes?",
+         f"SELECT b, b_low, b_high, assumed_b, n_reads FROM {S}.response_evidence"),
+    ]
+    categories = categories + ["loop", "loop"]
     return samples, examples, list(zip(categories, benchmarks))
 
 
@@ -321,7 +351,8 @@ def build(catalog, schema, dataset, currency=None):
     q_ids = ids(len(samples) + len(benchmarks), "a")
     i_ids = ids(len(examples) + 1, "b")
     names = ["attribution_swing", "campaign_daily", "campaign_economics", "rebalance_plan", "response_curves", "scenario_summary",
-             "run_settings", "brief_next_10pct", "readiness_report", "unmatched_campaigns", "campaign_map_effective"] \
+             "run_settings", "brief_next_10pct", "readiness_report", "unmatched_campaigns", "campaign_map_effective",
+             "plan_ledger", "plan_readout", "response_evidence"] \
         + (["truth_scores"] if dataset == "demo" else [])
     tables = [{"identifier": f"{S}.{t}"} for t in names]
     instructions = DATASET_NOTES[dataset] + [currency_instruction(currency or DEFAULT_CURRENCY[dataset])] + CORE_INSTRUCTIONS + (DEMO_INSTRUCTIONS if dataset == "demo" else [])

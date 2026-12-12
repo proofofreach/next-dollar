@@ -303,6 +303,7 @@ else:
     rs = spark.sql(f"select as_of_date, current_user() as me from {CS}.run_settings").collect()[0]
     # The same arguments on the same build give the same plan ID, so running this cell again adds no second plan.
     plan_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"next-dollar|{CS}|{rs.as_of_date}|{extra}|{holdout}|{eff}|{rs.me}"))
+    runner().run_stage("stage")  # creates the function plan_stage (src/loop/14_stage.sql); changes no table
     spark.sql(f"use {CS}")
     staged = spark.sql("select * from plan_stage(:p, :x, :h)", args={"p": plan_id, "x": extra, "h": holdout})
     staged.createOrReplaceTempView("nd_staged")

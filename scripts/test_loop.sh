@@ -41,7 +41,7 @@ r=$(run_build mapping); [[ $r == SUCCESS ]]; step "1b build (mapping): $r" $?
 # 2. Accept a rebalance with a holdout, and execute it.
 PLAN=$(uuidgen | tr 'A-Z' 'a-z')
 DBSQL_SCHEMA=$SCHEMA DBSQL_PLAN_ID=$PLAN DBSQL_PLAN_EXTRA_PCT=0 DBSQL_PLAN_HOLDOUT=0.5 DBSQL_DECIDED_BY="test_loop.sh" \
-  scripts/dbsql -f src/loop/15_accept.sql 2>/dev/null | tail -1
+  bash -c 'scripts/dbsql -f src/loop/14_stage.sql >/dev/null && scripts/dbsql -f src/loop/15_accept.sql' 2>/dev/null | tail -1
 q "insert into sample_plan_execution select l.campaign_id, p.effective_from, l.target_scale
    from plan_ledger_lines l join plan_ledger p using (plan_id) where p.plan_id = '$PLAN' and l.arm = 'move_now'" >/dev/null
 dmax=$(q "select max(abs(nm - nh)) from (select direction, count_if(arm = 'move_now') nm, count_if(arm = 'hold') nh

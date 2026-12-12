@@ -2,7 +2,7 @@
 -- Start here notebook (and by scripts/test_loop.sh). It reads the current build: plan_budget and run_settings.
 -- Parameters: plan_id (a new UUID from the caller), plan_extra_pct (0 = rebalance), plan_holdout (0.5 = stage half as a
 -- test, 0 = no holdout), plan_effective_from (empty = the day after as_of_date), decided_by, plan_note, eval_days.
--- The lines come from plan_stage (src/loop/10_loop.sql), the same function the notebook shows before you accept.
+-- The lines come from plan_stage (src/loop/14_stage.sql, run first), the same function the notebook shows before you accept.
 -- Running it again with the same plan_id adds nothing.
 -- Double-brace placeholders are job parameters; each becomes a SQL string literal. Tables are named relative to the schema set here.
 use identifier({{catalog}} || '.' || {{schema}});

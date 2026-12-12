@@ -60,6 +60,9 @@ LINTS = {
     "roas_alias": (ALIAS + r"roas`?(\s|,|$)", "T3",
                    "select channel, x as roas from t", "select channel, x as pipeline_per_dollar from t"),
     # T2 family: a statement other than a SELECT
+    # an answer that reads plan_readout without its status column
+    "readout_without_status": (r"(?s)^(?!.*\bstatus\b).*\bplan_readout\b", "all",
+                               "select b, b_low from plan_readout", "select status, b, b_low from plan_readout"),
     "not_a_select": (r"\b(update|delete|insert|merge|alter|drop)\b", "T2",
                      "update campaigns set paused = true", "select campaign_id from campaign_economics"),
 }
@@ -174,11 +177,12 @@ def evaluate():
         run = api("GET", f"/api/2.0/genie/spaces/{space_id}/eval-runs/{run_id}")
     print(f"eval run {run_id}: {run.get('eval_run_status')}, {run.get('num_correct')} of {run.get('num_questions')} judged correct")
 
-    # Regression parents and trap families (T1, T2, T3) from the committed definition.
+    # Regression parents and trap families (T1 to T4) from the generated definition.
     space = load_space()
     qtext = {b["id"]: b["question"][0] for b in space["benchmarks"]["questions"]}
     seed_ids = sorted(i for i in qtext if i.startswith("e"))
-    family = {i: ("T1", "T2", "T3")[n] for n, i in enumerate(seed_ids)}
+    seed_names = [t for t, _, _ in build_genie.trap_seeds(CS, P["dataset"])]
+    family = {i: seed_names[n] for n, i in enumerate(seed_ids)}
     # A regression question inherits its parent's expected SQL, so the SQL identifies the parent (trap seeds first).
     # This works on every target, including custom, whose question IDs differ from the regression file's.
     sql_of = {b["id"]: b["answer"][0]["content"][0] for b in space["benchmarks"]["questions"]}

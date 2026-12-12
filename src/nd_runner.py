@@ -58,7 +58,8 @@ def stages(dataset):
         # Start here notebook: the gate alone, the mapping proposals without channel tags or the setup agent, the build.
         "gate": ["mapping/10_map.sql", "readiness/10_gate.sql"],
         "propose": ["mapping/20_propose_lexical.sql", "ai:mapping/21_propose_ai.sql", "mapping/22_auto_approve.sql"],
-        "accept": ["loop/15_accept.sql"],
+        "stage": ["loop/14_stage.sql"],
+        "accept": ["loop/14_stage.sql", "loop/15_accept.sql"],
         "cancel": ["loop/16_cancel.sql"],
     }
     s["build"] = s["core"] + s["smoke"]

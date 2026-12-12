@@ -3,8 +3,7 @@
 -- and views only, so the install pays only their creation. No AI.
 --
 -- plan_ledger, plan_ledger_lines  one row per accepted plan and one per campaign of it. Persistent: create table if not
---                                 exists only. src/loop/15_accept.sql inserts a plan; src/loop/16_cancel.sql cancels one.
--- plan_stage                      the staged plan a person accepts (a table function).
+--                                 exists only. src/loop/14_stage.sql and 15_accept.sql insert a plan; 16_cancel.sql cancels one.
 -- plan_to_execute                 the newest accepted plan: each campaign with its current and new daily spend, and its arm.
 -- readout_estimate                the estimator (a table function, so tests can feed it hand-made rows).
 -- plan_readout_lines              per plan, read type and campaign: arm, scales, counts before and after, base, difference.
@@ -63,43 +62,6 @@ create table if not exists plan_ledger_lines (
   predicted_b07 DOUBLE COMMENT 'The same at b = 0.7.'
 )
 comment 'One row per campaign of each accepted plan, with its arm and its baseline. Persistent: a rebuild does not change it.';
-
--- The staged plan: plan_budget(0, 0.5, 1.5, 0.5, primary outcome, extra_pct), the defaults of the stored rebalance_plan.
--- A campaign moves when its planned scale differs from 1 by 5% or more. Within raises and within cuts, the moved
--- campaigns alternate between move_now and hold in the order of xxhash64(plan_id, campaign_id), so nobody picks the
--- halves. With holdout 0 every moved campaign is move_now. src/loop/15_accept.sql stores its rows.
-create or replace function plan_stage(plan_id STRING, extra_pct DOUBLE, holdout DOUBLE)
-returns table (
-  campaign_id STRING, channel STRING, direction STRING, arm STRING, spend_before DOUBLE, planned_spend_after DOUBLE,
-  target_scale DOUBLE, spend_per_day0 DOUBLE, booked0 DOUBLE, value0 DOUBLE, platform0 DOUBLE,
-  predicted_b03 DOUBLE, predicted_b05 DOUBLE, predicted_b07 DOUBLE
-)
-comment 'The plan a person accepts in step 6 of the Start here notebook: each campaign with its direction, its arm (move_now, hold, unchanged) and its baseline. holdout is 0.5 (stage half as a test) or 0.'
-return
-with pl as (select * from plan_budget(0, 0.5, 1.5, 0.5, cast(null as string), extra_pct)),
-e as (select campaign_id, booked_conversions, booked_value, platform_conversions from campaign_economics),
-b as (select datediff(max(rs.mature_through), min(d.date)) + 1 as days from campaign_daily d cross join run_settings rs where d.mature and d.spend > 0),
-x as (
-  select pl.*, pl.spend_after / pl.spend_before as scale,
-         case when pl.spend_after / pl.spend_before >= 1.05 then 'raise' when pl.spend_after / pl.spend_before <= 0.95 then 'cut' else 'none' end as direction
-  from pl
-),
-y as (
-  select x.*, row_number() over (partition by direction order by xxhash64(plan_stage.plan_id, campaign_id), campaign_id) as k,
-         case when holdout not in (0, 0.5) then raise_error('holdout must be 0 or 0.5') end as holdout_ok
-  from x
-),
-z as (
-  select y.*, case when y.direction = 'none' then 'unchanged' when holdout = 0 or y.k % 2 = 0 then 'move_now' else 'hold' end as arm
-  from y where y.holdout_ok is null
-)
-select z.campaign_id, z.channel, z.direction, z.arm, z.spend_before, z.spend_after,
-       case when z.arm = 'move_now' then z.scale else 1D end, z.spend_before / b.days,
-       e.booked_conversions, e.booked_value, e.platform_conversions,
-       e.booked_conversions * pow(case when z.arm = 'move_now' then z.scale else 1D end, 0.3),
-       e.booked_conversions * pow(case when z.arm = 'move_now' then z.scale else 1D end, 0.5),
-       e.booked_conversions * pow(case when z.arm = 'move_now' then z.scale else 1D end, 0.7)
-from z join e using (campaign_id) cross join b;
 
 create or replace view plan_to_execute
 comment 'The newest accepted plan: each campaign with its current and new daily spend and its arm. Apply new_spend_per_day to move_now campaigns; keep hold and unchanged campaigns at their current spend.'
