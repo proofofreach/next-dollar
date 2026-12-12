@@ -7,7 +7,7 @@
 1. **Accept a plan.** Step 6 of the Start here notebook stores the plan in `plan_ledger` (one row: when, by whom, who decided, the arguments and the baseline) and `plan_ledger_lines` (one row per campaign). `accepted_by` is `current_user()`. Both tables are persistent: a rebuild keeps them, and `bundle destroy -t custom` keeps them.
 2. **Stage the move.** With **stage half as a test** (the default), the campaigns the plan moves (planned scale at least 5% away from 1) are split into two halves within raises and within cuts: `move_now` and `hold`. The split alternates in the order of `xxhash64(plan_id, campaign_id)`, so nobody picks the halves, and the halves differ by at most one campaign per direction. The team moves the first half now. The second half is the comparison. About half of the money moves.
 3. **Apply it.** `plan_to_execute` lists each campaign of the newest accepted plan with its current and its new daily spend and its arm.
-4. **Read it.** Every build recomputes the views `plan_readout_lines`, `plan_readout` and `response_evidence` from the current `campaign_daily`. If your CRM restates old data, an old readout moves.
+4. **Read it.** Every build recomputes `plan_readout_lines`, `plan_readout` (tables) and `response_evidence` (a view) from the current `campaign_daily`, in the `value_loop` task. Accepting or cancelling a plan recomputes them too. If your CRM restates old data, an old readout moves.
 
 Without the split there is no fair comparison: the plan raises campaigns because they looked good, and campaigns that looked good tend to look worse later for no reason at all (regression to the mean).
 
@@ -73,7 +73,7 @@ It cannot claim:
 ## Tests
 
 - `src/tests/test_loop.sql` (verify job, every dataset): LP1 checks b, se and compliance of a hand-made case of 12 campaigns against a hand computation within 1e-9; LP2 checks each status rule; LP3 and LP4 check that only status `read` has a verdict and that the text passes the wording rule.
-- `src/tests/smoke.sql` SM13 (every install): the three views exist and run, also with an empty ledger.
+- `src/tests/smoke.sql` SM13 (every install): `plan_readout`, `plan_readout_lines` and `response_evidence` exist and run, also with an empty ledger.
 - `scripts/test_loop.sh` (on demand): the integration test of the shipped SQL on synthetic data (below).
 
 ## Simulation

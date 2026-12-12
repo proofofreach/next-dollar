@@ -59,8 +59,8 @@ def stages(dataset):
         "gate": ["mapping/10_map.sql", "readiness/10_gate.sql"],
         "propose": ["mapping/20_propose_lexical.sql", "ai:mapping/21_propose_ai.sql", "mapping/22_auto_approve.sql"],
         "stage": ["loop/14_stage.sql"],
-        "accept": ["loop/14_stage.sql", "loop/15_accept.sql"],
-        "cancel": ["loop/16_cancel.sql"],
+        "accept": ["loop/14_stage.sql", "loop/15_accept.sql", "loop/10_loop.sql"],  # 10_loop rebuilds plan_readout_lines
+        "cancel": ["loop/16_cancel.sql", "loop/10_loop.sql"],
     }
     s["build"] = s["core"] + s["smoke"]
     return s

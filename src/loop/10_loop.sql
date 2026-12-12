@@ -6,11 +6,11 @@
 --                                 exists only. src/loop/14_stage.sql and 15_accept.sql insert a plan; 16_cancel.sql cancels one.
 -- plan_to_execute                 the newest accepted plan: each campaign with its current and new daily spend, and its arm.
 -- readout_estimate                the estimator (a table function, so tests can feed it hand-made rows).
--- plan_readout_lines              per plan, read type and campaign: arm, scales, counts before and after, base, difference.
--- plan_readout                    per plan and read type: status, compliance, measured b with its interval, predicted and
+-- plan_readout_lines              (a table) per plan, read type and campaign: arm, scales, counts before and after, base, difference.
+-- plan_readout                    (a table) per plan and read type: status, compliance, measured b with its interval, predicted and
 --                                 measured change, verdict, claim_scope.
 -- response_evidence               the pooled b of every booked read.
--- The views read the current campaign_daily. If the CRM restates old data, an old readout moves.
+-- The readout reads the current campaign_daily at each build. If the CRM restates old data, an old readout moves.
 -- Double-brace placeholders are job parameters; each becomes a SQL string literal. Tables are named relative to the schema set here.
 use identifier({{catalog}} || '.' || {{schema}});
 
@@ -185,7 +185,9 @@ left join (
   group by all
 ) mc using (plan_id, read_type);
 
-create or replace view plan_readout_lines
+-- A table, not a view: the estimator reads its rows many times, and a view would be recomputed each time (10 s on an
+-- empty ledger; 1 s from the table). Every build rebuilds it; accepting a plan (stage accept) rebuilds it too.
+create or replace table plan_readout_lines
 comment 'Per accepted plan, read type (booked, early_platform, observational) and campaign: arm, target and executed scale, the counts before (n0, in B) and after (n1, in E), base (the count expected without the move) and the plain difference n1 - base. small_sample = the row is left out of the estimate (n0 < 30 or n1 < 5).'
 as
 with p as (
@@ -241,7 +243,8 @@ select y.plan_id, y.read_type, y.campaign_id, y.channel, y.direction, y.arm, y.g
 from y
 left join g using (plan_id, read_type, direction);
 
-create or replace view plan_readout
+-- A table too, for the same reason: the brief, the dashboard and Genie read it.
+create or replace table plan_readout
 comment 'One row per accepted plan and read type: status, days until readable, counts per half, compliance, the measured exponent b with its interval, predicted and measured change in booked conversions with ranges, the verdict and claim_scope. Read status first: only status read has a verdict.'
 as
 with p as (select * from plan_ledger where status = 'accepted'),

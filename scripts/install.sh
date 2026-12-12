@@ -101,22 +101,28 @@ done
 jq -r '.tasks | sort_by(.start_time)[] | "  \(.task_key): \(.state.result_state // .state.life_cycle_state) (\((.execution_duration // 0) / 1000 | floor) s)"' <<<"$RJ" > build.log
 OK=1; [[ "$(jq -r '.state.result_state' <<<"$RJ")" == SUCCESS ]] || OK=0
 
-# Input checks that did not pass, with the next step for each (readiness_report), and the resolved settings.
-CHECKS=$(scripts/dbsql "select concat(upper(status), ' ', check_id, ': ', detail, coalesce(concat(' Next step: ', next_step), '')) from readiness_report where status <> 'pass' order by status, check_id" 2>/dev/null | tail -n +2 || true)
-COUNTS=$(scripts/dbsql "select concat_ws(', ', collect_list(concat(n, ' ', status))) from (select status, count(*) n from readiness_report group by all order by status)" 2>/dev/null | tail -1 || true)
+# Input checks that did not pass, with the next step for each (readiness_report), the counts by status and the resolved
+# settings, in one query (each query costs a round trip).
+CHECK_SQL="select 1 as k, concat(upper(status), ' ', check_id, ': ', detail, coalesce(concat(' Next step: ', next_step), '')) as line
+           from readiness_report where status <> 'pass'"
 if [[ $OK == 0 ]]; then
   cat build.log >&2
   echo "Build failed. Failed tasks: $(jq -r '[.tasks[] | select(.state.result_state == "FAILED") | .task_key] | join(", ")' <<<"$RJ")" >&2
   echo "=== input checks that did not pass (readiness_report in $CATALOG.$SCHEMA) ===" >&2
-  echo "${CHECKS:-readiness_report was not written}" >&2
+  OUT=$(scripts/dbsql "select line from ($CHECK_SQL) order by line" 2>/dev/null | tail -n +2 || true)
+  echo "${OUT:-readiness_report was not written}" >&2
   exit 1
 fi
 cat build.log
-echo "=== input checks: ${COUNTS} ==="
-[[ -n "$CHECKS" ]] && echo "$CHECKS"
+OUT=$(scripts/dbsql "select line from (
+  select 0 as k, concat('COUNTS ', (select concat_ws(', ', collect_list(concat(n, ' ', status))) from (select status, count(*) n from readiness_report group by all order by status))) as line
+  union all $CHECK_SQL
+  union all select 2, concat('RES ', primary_outcome, '/', maturity_days) from run_settings) order by k, line" 2>/dev/null | tail -n +2 || true)
+echo "=== input checks: $(grep '^COUNTS ' <<<"$OUT" | sed 's/^COUNTS //') ==="
+grep -vE '^(COUNTS|RES) ' <<<"$OUT" || true
 
 # When "auto" resolved another primary outcome or maturity_days than the deployed layout, regenerate and deploy again.
-RES=$(scripts/dbsql "select concat(primary_outcome, '/', maturity_days) from run_settings" 2>/dev/null | tail -1 || true)
+RES=$(grep '^RES ' <<<"$OUT" | sed 's/^RES //')
 if [[ -n "$RES" && "$RES" != "$(cat "resources/generated/$TARGET.layout")" ]]; then
   jq --arg g "$RES" '. + {generated: $g}' "$OVR" > "$OVR.tmp" && mv "$OVR.tmp" "$OVR"
   GENIE_LATER=1

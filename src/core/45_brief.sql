@@ -125,6 +125,36 @@ f as (
     case when unit = 'value' then concat(case when s < 0 then '-' else '' end, cur_pre, format_number(abs(s), 0), cur_suf) else format_number(s, 0) end as s_txt
   from m
 ),
+-- Last move: the newest accepted plan (src/loop/10_loop.sql), its status, predicted against measured, and the claim scope.
+lm as (
+  select r.*, st.booked_label as bl
+  from plan_readout r cross join (select booked_label from run_settings) st
+  where r.plan_id = (select max_by(plan_id, accepted_at) from plan_ledger where status = 'accepted')
+    and r.read_type in ('booked', 'observational')
+),
+lm_rows as (
+  select 7 as o1, 0 as o2, 'Last move' as section, 'plan' as label,
+         concat('The plan of ', cast(to_date(accepted_at) as string), ', accepted by ', accepted_by,
+                coalesce(concat(' (decided by ', decided_by, ')'), ''), ', predicted ',
+                case when predicted_change >= 0 then '+' else '' end, format_number(predicted_change, 0), ' ', bl, ' for the half that moved (range ',
+                format_number(predicted_low, 0), ' to ', format_number(predicted_high, 0), ' at b = 0.3 to 0.7).') as text,
+         predicted_change as value, predicted_low as low, predicted_high as high
+  from lm
+  union all
+  select 7, 1, 'Last move', 'status', concat('Status: ', status, '. ', text), b, b_low, b_high from lm
+  union all
+  select 7, 2, 'Last move', 'measured',
+         concat(initcap(bl), ' changed by ', case when measured_change >= 0 then '+' else '' end, format_number(measured_change, 0), ' (range ',
+                format_number(measured_low, 0), ' to ', format_number(measured_high, 0), '), compared with ',
+                case when read_type = 'observational' then 'their own baseline' else 'the half that was held' end, '.'),
+         measured_change, measured_low, measured_high
+  from lm where status in ('read', 'not_enough_power')
+  union all
+  select 7, 3, 'Last move', 'claim_scope', claim_scope, cast(null as double), cast(null as double), cast(null as double) from lm
+  union all
+  select 7, 0, 'Last move', 'none', 'No plan accepted yet. Accept one in the Start here notebook.', cast(null as double), cast(null as double), cast(null as double)
+  where not exists (select 1 from lm)
+),
 rows as (
   select concat(
     -- Decision
@@ -214,44 +244,13 @@ rows as (
     filter(array(
       named_struct('o1', 6, 'o2', 0, 'section', 'Test before moving', 'label', 'none',
                    'text', 'The plan raises no campaign. There is nothing to test.',
-                   'value', cast(null as double), 'low', cast(null as double), 'high', cast(null as double))), r -> n_grp = 0)
+                   'value', cast(null as double), 'low', cast(null as double), 'high', cast(null as double))), r -> n_grp = 0),
+    -- Last move
+    (select collect_list(named_struct('o1', o1, 'o2', o2, 'section', section, 'label', label, 'text', text,
+                                      'value', cast(value as double), 'low', cast(low as double), 'high', cast(high as double))) from lm_rows)
   ) as r
   from f
 ),
--- Last move: the newest accepted plan (src/loop/10_loop.sql), its status, predicted against measured, and the claim scope.
-lm as (
-  select r.*, st.booked_label as bl
-  from plan_readout r cross join (select booked_label from run_settings) st
-  where r.plan_id = (select max_by(plan_id, accepted_at) from plan_ledger where status = 'accepted')
-    and r.read_type in ('booked', 'observational')
-),
-lm_rows as (
-  select 7 as o1, 0 as o2, 'Last move' as section, 'plan' as label,
-         concat('The plan of ', cast(to_date(accepted_at) as string), ', accepted by ', accepted_by,
-                coalesce(concat(' (decided by ', decided_by, ')'), ''), ', predicted ',
-                case when predicted_change >= 0 then '+' else '' end, format_number(predicted_change, 0), ' ', bl, ' for the half that moved (range ',
-                format_number(predicted_low, 0), ' to ', format_number(predicted_high, 0), ' at b = 0.3 to 0.7).') as text,
-         predicted_change as value, predicted_low as low, predicted_high as high
-  from lm
-  union all
-  select 7, 1, 'Last move', 'status', concat('Status: ', status, '. ', text), b, b_low, b_high from lm
-  union all
-  select 7, 2, 'Last move', 'measured',
-         concat(initcap(bl), ' changed by ', case when measured_change >= 0 then '+' else '' end, format_number(measured_change, 0), ' (range ',
-                format_number(measured_low, 0), ' to ', format_number(measured_high, 0), '), compared with ',
-                case when read_type = 'observational' then 'their own baseline' else 'the half that was held' end, '.'),
-         measured_change, measured_low, measured_high
-  from lm where status in ('read', 'not_enough_power')
-  union all
-  select 7, 3, 'Last move', 'claim_scope', claim_scope, cast(null as double), cast(null as double), cast(null as double) from lm
-  union all
-  select 7, 0, 'Last move', 'none', 'No plan accepted yet. Accept one in the Start here notebook.', cast(null as double), cast(null as double), cast(null as double)
-  where not exists (select 1 from lm)
-),
-flat as (
-  select inline(r) from rows
-  union all
-  select * from lm_rows
-)
+flat as (select inline(r) from rows)
 select cast(row_number() over (order by o1, o2) as int) as seq, section, label, text, value, low, high
 from flat;
