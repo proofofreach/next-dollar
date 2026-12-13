@@ -353,7 +353,7 @@ else:
 # COMMAND ----------
 
 if IN_BUNDLE:
-    print(f"Turn monitoring on from a terminal in the repo: scripts/monitor.sh on {TARGET}\nTurn it off: scripts/monitor.sh off {TARGET}")
+    print(f"Turn monitoring on from a terminal in the repo: scripts/monitor.sh on {TARGET.split('--')[0]}\nTurn it off: scripts/monitor.sh off {TARGET.split('--')[0]}")
 else:
     print("This is the reduced install (no bundle): it has no jobs and no alerts. Install with scripts/install.sh to get them (docs/no-cli.md).")
 

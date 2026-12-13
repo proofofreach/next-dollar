@@ -35,8 +35,9 @@ if not all(spark.catalog.tableExists(t) for t in ("run_settings", "campaign_econ
     raise ValueError("No completed build in this schema. Check Catalog and Schema or finish step 5 in Start here.")
 
 installed = (catalog, schema) == (params["catalog"], params["schema"])
-demo = (installed and target == "demo") or (catalog, schema) == ("workspace", "next_dollar_demo")
-criteo = (installed and target == "criteo") or (catalog, schema) == ("workspace", "next_dollar")
+dataset = params.get("dataset") if installed else None
+demo = (dataset == "demo") or (catalog, schema) == ("workspace", "next_dollar_demo")
+criteo = (dataset == "criteo") or (catalog, schema) == ("workspace", "next_dollar")
 label = "Synthetic B2B" if demo else "Criteo · 2017" if criteo else f"{catalog}.{schema}"
 review = snapshot(lambda statement: spark.sql(statement).first()[0], label, demo)
 displayHTML(render([review]))

@@ -50,3 +50,11 @@ Set these in `databricks.yml`, or pass `--var name=value` to `scripts/install.sh
 | `genie_min_pass_rate` | `0.70` | The verify job fails when the Genie eval pass rate is below this. |
 
 The three `premium_*` variables are reserved names. They do nothing today.
+
+## Test beside an existing deployment
+
+From a fresh checkout, run `scripts/install.sh demo --instance preview`. This installs into `next_dollar_demo_preview` and names the jobs, dashboard, alerts and Genie space with `demo--preview`. Use a unique lowercase name with up to 24 letters, digits or underscores, starting with a letter. The suffix also applies to an explicit schema name. Use the same name to update that instance.
+
+The installer saves the instance in the checkout's local bundle settings. Run subsequent bundle commands in that checkout. To use a different instance or the original deployment, use a separate checkout. An install without an instance in a new checkout uses the original deployment path.
+
+If the CLI reports remote dashboard edits, preserve the remote version and compare it with your generated dashboard before updating the original. An isolated install leaves the existing dashboard alone.

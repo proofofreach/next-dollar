@@ -13,7 +13,15 @@
 bundle:
   name: next-dollar
 
+# An isolated install has its own state, job names and Genie space. Without
+# a suffix this is the CLI's standard path, including existing deployments.
+workspace:
+  root_path: /Workspace/Users/${workspace.current_user.userName}/.bundle/${bundle.name}/${bundle.target}${var.deployment_suffix}
+
 variables:
+  deployment_suffix:
+    description: Set by scripts/install.sh --instance in a separate checkout.
+    default: ""
   # The three values you may need to set. scripts/install.sh detects them and saves them in
   # .databricks/bundle/<target>/variable-overrides.json; --catalog, --schema and --warehouse override them.
   # The CLI resolves the warehouse lookup below before it reads that file. Where no warehouse has that name, set
@@ -128,7 +136,7 @@ resources:
     # load_inputs task (see targets). The tasks form one chain on purpose: on a small warehouse, parallel SQL file tasks
     # do not overlap; they queue, and a queued task starts 15-75 s after a slot frees, while a direct hand-off takes 2-4 s.
     next_dollar_build:
-      name: next-dollar build (${bundle.target})
+      name: next-dollar build (${bundle.target}${var.deployment_suffix})
       # Daily at 06:00 UTC, one hour before the alerts, so the alerts read fresh tables. Paused by default; scripts/monitor.sh on
       # turns it on with the alerts.
       schedule: { quartz_cron_expression: "0 0 6 * * ?", timezone_id: UTC, pause_status: "${var.build_pause_status}" }
@@ -194,7 +202,7 @@ resources:
     # On demand: the AI helpers (mapping proposals, channel tags, setup drafts). Proposals only; nothing is applied.
     #   databricks bundle run next_dollar_setup -t demo
     next_dollar_setup:
-      name: next-dollar setup (${bundle.target})
+      name: next-dollar setup (${bundle.target}${var.deployment_suffix})
       parameters: *job_parameters
       tasks:
         - task_key: ai_proposals
@@ -208,7 +216,7 @@ resources:
     # the Genie eval. Tasks do not retry: a failed test must fail the run once.
     #   databricks bundle run next_dollar_verify -t demo
     next_dollar_verify:
-      name: next-dollar verify (${bundle.target})
+      name: next-dollar verify (${bundle.target}${var.deployment_suffix})
       parameters: *job_parameters
       tasks:
         - task_key: ai_proposals
@@ -230,13 +238,13 @@ resources:
           disable_auto_optimization: true
           notebook_task:
             notebook_path: ./src/genie_regression.py
-            base_parameters: { mode: eval, target: "${bundle.target}" }
+            base_parameters: { mode: eval, target: "${bundle.target}${var.deployment_suffix}" }
 
   # Three SQL alerts, paused by default. scripts/monitor.sh on <target> turns them on with the daily build. Each sends
   # email to the installing user. The thresholds are starting points, not findings. See docs/monitoring.md.
   alerts:
     match_rate_alert:
-      display_name: "Next dollar: booked match rate (${bundle.target})"
+      display_name: "Next dollar: booked match rate (${bundle.target}${var.deployment_suffix})"
       warehouse_id: ${var.warehouse_id}
       query_text: |
         select value as match_rate
@@ -250,7 +258,7 @@ resources:
         notification: { subscriptions: [{ user_email: "${workspace.current_user.userName}" }] }
       schedule: { quartz_cron_schedule: "0 0 7 * * ?", timezone_id: UTC, pause_status: "${var.alert_pause_status}" }
     booked_share_drift_alert:
-      display_name: "Next dollar: booked share drift (${bundle.target})"
+      display_name: "Next dollar: booked share drift (${bundle.target}${var.deployment_suffix})"
       warehouse_id: ${var.warehouse_id}
       query_text: |
         with w as (
@@ -270,7 +278,7 @@ resources:
         notification: { subscriptions: [{ user_email: "${workspace.current_user.userName}" }] }
       schedule: { quartz_cron_schedule: "0 0 7 * * ?", timezone_id: UTC, pause_status: "${var.alert_pause_status}" }
     pacing_alert:
-      display_name: "Next dollar: spend pacing (${bundle.target})"
+      display_name: "Next dollar: spend pacing (${bundle.target}${var.deployment_suffix})"
       warehouse_id: ${var.warehouse_id}
       query_text: |
         with d as (select date, sum(spend) as spend from ${var.catalog}.${var.schema}.campaign_daily group by all),
@@ -287,7 +295,7 @@ resources:
 
   dashboards:
     next_dollar_dashboard:
-      display_name: Where should the next dollar go? (${bundle.target})
+      display_name: Where should the next dollar go? (${bundle.target}${var.deployment_suffix})
       file_path: ./resources/generated/${bundle.target}.lvdash.json
       warehouse_id: ${var.warehouse_id}
       dataset_catalog: ${var.catalog}
@@ -295,7 +303,7 @@ resources:
 
   genie_spaces:
     next_dollar_genie:
-      title: "Next dollar: budget questions (${bundle.target})"
+      title: "Next dollar: budget questions (${bundle.target}${var.deployment_suffix})"
       description: Reconcile platform counts with your books and ask where the next dollar should go. Budget what-ifs and decision briefs run governed functions live.
       warehouse_id: ${var.warehouse_id}
       file_path: ./resources/generated/${bundle.target}.geniespace.json
@@ -317,7 +325,7 @@ targets:
         # On demand, demo only: the value-loop simulation (src/sim/loop_simulation.py). Run scripts/test_loop.sh first;
         # it writes the tie-in data (sim_tie_readout). Writes sim_reader_summary and sim_loop_summary.
         next_dollar_simulate:
-          name: next-dollar simulate (${bundle.target})
+          name: next-dollar simulate (${bundle.target}${var.deployment_suffix})
           parameters:
             - { name: catalog, default: "${var.catalog}" }
             - { name: schema, default: "${var.schema}" }

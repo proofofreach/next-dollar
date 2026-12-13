@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # One-command install: check the tools, resolve the three values (catalog, schema, warehouse), generate the Genie and
 # dashboard definitions, deploy the bundle, run the build job, and print what to do next.
-# Usage: scripts/install.sh [target] [--catalog C] [--schema S] [--warehouse ID] [extra bundle flags]
+# Usage: scripts/install.sh [target] [--catalog C] [--schema S] [--warehouse ID] [--instance NAME] [extra bundle flags]
 # Targets: demo (synthetic sample, default), criteo (case study), custom (your own input_* tables or views),
 #          messy (gate test: the synthetic sample with planted defects; the build is expected to fail at readiness_gate).
 # The three values are saved in .databricks/bundle/<target>/variable-overrides.json. Later `databricks bundle run`,
@@ -11,9 +11,10 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 TARGET=demo
 [[ $# -gt 0 && "$1" != -* ]] && { TARGET="$1"; shift; }
-CATALOG="" SCHEMA="" WAREHOUSE="" EXTRA=()
+CATALOG="" SCHEMA="" WAREHOUSE="" INSTANCE="" EXTRA=()
 while [[ $# -gt 0 ]]; do
   case "$1" in
+    --instance) INSTANCE="${2:?supply a short instance name}"; shift 2 ;;
     --catalog) CATALOG="$2"; shift 2 ;;
     --schema) SCHEMA="$2"; shift 2 ;;
     --warehouse) WAREHOUSE="$2"; shift 2 ;;
@@ -41,6 +42,14 @@ echo "Workspace ${HOST:-?} as $USER_NAME (profile ${DATABRICKS_CONFIG_PROFILE:-D
 OVR=".databricks/bundle/$TARGET/variable-overrides.json"
 mkdir -p "$(dirname "$OVR")"; [[ -f "$OVR" ]] || echo '{}' > "$OVR"
 saved() { jq -r --arg k "$1" '.[$k] // empty' "$OVR"; }
+# Use one instance per checkout so generated links and bundle overrides
+# never change another instance. Keep the default deployment unchanged.
+SUFFIX=$(saved deployment_suffix)
+if [[ -n "$INSTANCE" ]]; then
+  [[ "$INSTANCE" =~ ^[a-z][a-z0-9_]{0,23}$ ]] || die "instance must be a short lowercase identifier"
+  [[ -z "$(saved schema)" || "$SUFFIX" == "--$INSTANCE" ]] || die "use a fresh checkout for a different instance"
+  SUFFIX="--$INSTANCE"
+fi
 NEW_SCHEMA=0
 if [[ -z "$CATALOG" ]]; then CATALOG=$(saved catalog); fi
 if [[ -z "$CATALOG" ]]; then
@@ -50,6 +59,13 @@ fi
 if [[ -z "$SCHEMA" ]]; then SCHEMA=$(saved schema); fi
 if [[ -z "$SCHEMA" ]]; then
   SCHEMA=$(scripts/generate.sh "$TARGET" >/dev/null && jq -r '.data_sources.metric_views[0].identifier' "resources/generated/$TARGET.geniespace.json" | cut -d. -f2)
+fi
+if [[ -n "$SUFFIX" ]]; then
+  ending="_${SUFFIX#--}"
+  [[ "$SCHEMA" == *"$ending" ]] || SCHEMA="$SCHEMA$ending"
+  jq --arg suffix "$SUFFIX" --arg target "$TARGET" --arg source "$CATALOG.$SCHEMA" '
+    .deployment_suffix = $suffix |
+    if $target == "demo" then .setup_source_schema = $source else . end' "$OVR" > "$OVR.tmp" && mv "$OVR.tmp" "$OVR"
 fi
 [[ "$SCHEMA" != "$(saved schema)" || "$CATALOG" != "$(saved catalog)" ]] && NEW_SCHEMA=1
 if [[ -z "$WAREHOUSE" ]]; then WAREHOUSE=$(saved warehouse_id); fi
