@@ -30,7 +30,7 @@ The accelerator ships synthetic data with planted answers. It makes no ROI claim
 These support the core. They are not what makes it different.
 
 - **Genie agent** with held-out benchmarks, trap questions and regression tests ([results](tests.md#genie-held-out-evaluation)).
-- **AI/BI dashboard:** reconciliation by channel, the ranking swing, the plan for the next 10% under three curve assumptions, the decision brief, the input checks and the unmatched queue, and (demo) the truth-scoring result.
+- **AI/BI dashboard** with six pages. Compare budgets and downside, contrast channel costs, inspect campaign changes, read test results, verify inputs and reproduce the SQL. The separate growth scenario is at the bottom of Campaign moves.
 - **SQL alerts** on match rate, booked share drift and pacing, with a daily build, off by default; `scripts/monitor.sh on` turns them on ([monitoring.md](monitoring.md)).
 - **Value loop:** an accepted plan is stored with a time and a person; later builds read how booked conversions responded to the staged move ([value-loop.md](value-loop.md)).
 - **Optional anomaly detection** on your source schema (`scripts/enable_anomaly_detection.sh`).
@@ -53,10 +53,10 @@ No model output sets a budget, a curve or a plan number. Every AI output is stor
 | **Metric view** | `reconciliation_metrics`: governed measures for platform vs booked conversions. |
 | **SQL table functions** | `plan_budget`, `budget_summary` and `budget_brief`: the planner and the decision brief, callable from SQL, dashboards and Genie. `plan_budget_many` and `budget_summary_many` are the batched engine behind them: they plan many argument sets in one query. |
 | **SQL alerts** | Three alerts on match rate, booked share drift and pacing; paused by default. |
-| **Notebook widgets** | `00_start_here`: the guided first run (tables, readiness, mapping, build, plan acceptance). |
+| **Notebooks** | `00_START_HERE` builds the sample. `01_budget_review` reads a build. `02_company_setup` handles tables, readiness, mapping, builds and approval. |
 | **AI Functions** | `ai_similarity`, `ai_classify` and `ai_query`, used by the AI helpers only, never by the build. |
 | **Genie agent** (formerly Genie space) | Natural-language questions over the tables, metric view and functions. |
-| **AI/BI dashboard** | The one-page view of reconciliation and the budget plan. |
+| **AI/BI dashboard** | Budget review, Channels, Campaign moves, Test results, Data checks and SQL evidence. |
 | **Jobs** | `next-dollar build`: loads inputs, resolves the campaign map, runs the readiness gate, builds the model, the value-loop views and the brief, and runs a smoke test, as SQL file tasks on the SQL warehouse. `next-dollar setup`: the AI helpers, on demand. `next-dollar verify`: build snapshots, AI proposals, the full test and claims suite, and the Genie eval, on demand. `next-dollar simulate` (demo): the value-loop simulation, on demand. |
 | **Bundle** | `databricks.yml` and `resources/`: creates all of the above. |
 
@@ -70,7 +70,7 @@ No model output sets a budget, a curve or a plan number. Every AI output is stor
 | Setup agent, channel tags | Yes | Yes |
 | Alerts, anomaly detection script, Genie regression tests | Yes | Yes |
 | Managed connectors (Lakeflow Connect templates) | No. You bring tables from any connector. | Reserved: `premium_connectors` |
-| App for mapping approval and constraints | No. You approve in the Start here notebook. | Reserved: `premium_app` |
+| App for mapping approval and constraints | No. You approve in the Company setup notebook. | Reserved: `premium_app` |
 | Marketplace listing | No | Reserved: `premium_marketplace` |
 
 The three `premium_*` variables are reserved names. They do nothing today.

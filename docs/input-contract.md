@@ -1,6 +1,6 @@
 # Input contract
 
-The accelerator reads three tables (or views) in your target schema, and three optional ones. Map your own sources to them and run `scripts/install.sh custom` (the `custom` target loads no sample data). Step 2 of the Start here notebook (`00_start_here`) writes these views for you: name your source tables, check the statements and the totals it shows, and set `create_views` to `yes`. It matches columns by name and type, divides a `_micros` cost column by 1,000,000, and prints `<fill in>` for a column it cannot match.
+The accelerator reads three tables (or views) in your target schema, and three optional ones. Map your own sources to them and run `scripts/install.sh custom` (the `custom` target loads no sample data). Step 2 of the Company setup notebook (`02_company_setup`) writes these views for you: name your source tables, check the statements and the totals it shows, and set `create_views` to `yes`. It matches columns by name and type, divides a `_micros` cost column by 1,000,000, and prints `<fill in>` for a column it cannot match.
 
 | Table | Columns | Grain | Notes |
 |---|---|---|---|

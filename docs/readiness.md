@@ -1,6 +1,6 @@
 # Readiness gate
 
-The build checks your inputs before it builds the model. The checks run as SQL on the warehouse, in the build job task `readiness_gate` (`src/readiness/10_gate.sql`). The task sits after `mapping` and before `gold`. The Start here notebook runs the same file in its steps 3 to 5.
+The build checks your inputs before it builds the model. The checks run as SQL on the warehouse, in the build job task `readiness_gate` (`src/readiness/10_gate.sql`). The task sits after `mapping` and before `gold`. The Company setup notebook runs the same file in its steps 3 to 5.
 
 A **hard** check that fails stops the build. The task fails with an error that names every failed hard check, and `gold` and every later task do not run. A **soft** check only warns. `readiness_report` lists every check, with its value, threshold, status, one plain sentence and, when the check does not pass, the next step. It is written even when the gate fails.
 
@@ -35,7 +35,7 @@ from <catalog>.<schema>.readiness_report
 order by case status when 'fail' then 0 when 'warn' then 1 else 2 end, check_id;
 ```
 
-`scripts/install.sh` prints each failed or warning check with its detail and its next step, after the build, also when the build fails. The dashboard shows the same table ("Input checks of the last build"), with the next step.
+`scripts/install.sh` prints each failed or warning check with its detail and its next step, after the build, also when the build fails. Open **Data checks → All 12 checks** for the result, finding and next step.
 
 On the demo every check passes except `unmatched_queue`, which warns: 4 CRM campaigns (an event, outbound, partner referrals, a customer webinar) have booked opportunities and no ad campaign. 97.9% of booked pipeline value in the mature window map to a spend campaign.
 
@@ -46,14 +46,14 @@ On the demo every check passes except `unmatched_queue`, which warns: 4 CRM camp
 | `inputs_not_empty` | Fix the view or table that is empty. Check its filters and dates. |
 | `no_null_keys` | Fill or drop the rows with no `campaign_id` or `date` in your view. |
 | `no_negative_values` | Find refunds or corrections stored as negative rows. Net them per day, or drop them. |
-| `booked_match_rate` | Map the large campaigns in `unmatched_campaigns` (side `booked_no_spend`) in step 4 of the Start here notebook, or mark them not paid. See [mapping.md](mapping.md). |
+| `booked_match_rate` | Map the large campaigns in `unmatched_campaigns` (side `booked_no_spend`) in step 4 of the Company setup notebook, or mark them not paid. See [mapping.md](mapping.md). |
 | `date_coverage` | Find the missing days in `input_spend`. A connector gap or a date filter is the usual cause. |
 | `time_window` | Load more history, or lower `maturity_days` if your booked outcomes arrive sooner. |
 | `crm_tieout` | Compare your booked view with the CRM report. Look for a filter, a stage rule or a date rule that differs. |
 | `spend_without_bookings` | Read `unmatched_campaigns` (side `spend_no_booked`). Map the campaigns whose booked outcomes sit under another ID. |
 | `immature_cohorts` | Raise `maturity_days`, or set it to `auto`, so that plans leave out the days whose booked outcomes are not complete. |
 | `paused_campaigns` | Check in the ad platform whether these campaigns ended. If they will not run again, leave them out of `input_spend`. |
-| `unmatched_queue` | Tick the mapping proposals in step 4 of the Start here notebook, or mark the campaigns not paid. |
+| `unmatched_queue` | Tick the mapping proposals in step 4 of the Company setup notebook, or mark the campaigns not paid. |
 | `auto_approved_mappings` | Review the `campaign_map` rows approved by `auto:`, or clear `map_auto_approve_threshold`. |
 
 If you accept the risk, change the threshold variable. Do not remove the gate.

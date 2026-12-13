@@ -1,13 +1,14 @@
 # Databricks notebook source
 # MAGIC %md
-# MAGIC # Start here
+# MAGIC # Company setup
 # MAGIC
 # MAGIC **Already built?** Open the <a href="$./01_budget_review">read-only budget review</a> to compare plans and check the downside.
 # MAGIC
-# MAGIC This notebook takes you from your own tables to a budget plan. Work through the steps in order. Set the widgets at the top for each step.
+# MAGIC **For analysts.** Connect daily spend, platform conversions and CRM outcomes in a separate company schema. Work through steps 1–5 in order. Use only the widgets with the current step number.
 # MAGIC
-# MAGIC - Every cell is safe to run again.
-# MAGIC - A cell that writes does nothing until its own switch widget says `yes`. **Run all** with the defaults changes nothing.
+# MAGIC **Stop after step 5.** Check the dates and totals, then send the Budget review dashboard link to your buyer. Use step 6 only for an approved plan. For a sample, open <a href="$./00_START_HERE">Start here</a>.
+# MAGIC
+# MAGIC - Leave **6 Accept the plan** at `no` for review. Reset write switches after each step.
 # MAGIC - Steps 3 and 4 recompute the check and proposal tables. They change no decision and no plan.
 # MAGIC - You write no SQL. Each step shows what it will do before you set its switch to `yes`.
 # MAGIC
@@ -87,6 +88,8 @@ def runner():
 
 
 CS = f"{dbutils.widgets.get('catalog')}.{dbutils.widgets.get('schema')}"
+if dbutils.widgets.get("schema").strip().lower().startswith("next_dollar_sample_"):
+    raise ValueError("This schema is reserved for the Start Here sample. Choose a separate company schema.")
 SUMMARY = {"schema": CS}  # returned as the notebook's exit value at the end (used by scripts/test_first_run.sh)
 WAREHOUSE_ID = dbutils.widgets.get("warehouse").rsplit("(", 1)[-1].rstrip(")")
 print(f"Target {TARGET}{' (bundle deployment)' if IN_BUNDLE else ' (no bundle: reduced install)'}; schema {CS}; warehouse {WAREHOUSE_ID}")
@@ -279,9 +282,9 @@ if dbutils.widgets.get("build") == "yes":
         if spark.catalog.tableExists(f"{CS}.readiness_report"):
             show_report()
     if built:
-        display(spark.sql(f"select section, text from {CS}.brief_next_10pct order by seq"))
         links = nd_runner.publish(w, spark, CS, WAREHOUSE_ID, params(), TARGET, IN_BUNDLE, parent=os.path.dirname(NB_PATH))
         SUMMARY.update(built=True, links=links)
+        print("Build complete. Review the dashboard and share its link with the buyer. Stop here for review only.")
         for k, v in links.items():
             print(f"{k}: {v}")
 else:

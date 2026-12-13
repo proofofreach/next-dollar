@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# First-run test of the Start here notebook, with no browser: the notebook runs as a one-time job with parameters.
+# First-run test of the Company setup notebook, with no browser: the notebook runs as a one-time job with parameters.
 #   1. Make source tables with the synthetic generator in <catalog>.nd_first_run_src (connector-shaped raw_* views)
 #      and an empty schema <catalog>.nd_first_run.
 #   2. Import the repo to a workspace folder (no bundle: the reduced install path of docs/no-cli.md).
-#   3. Run 00_start_here with: the raw_* views as tables, create_views=yes, approve=(all suggested), not_paid = the
+#   3. Run 02_company_setup with: the raw_* views as tables, create_views=yes, approve=(all suggested), not_paid = the
 #      four CRM-only campaigns, apply_mapping=yes, build=yes. Check the results.
 #   4. Run it again with the same parameters: no new campaign_map row, no second dashboard or Genie agent.
 #   5. Delete everything (also on failure): both schemas, the folder, the dashboard and the Genie agent.
@@ -43,7 +43,7 @@ python3 - <<'EOF'
 import re, sys
 sys.path.insert(0, "src")
 import nd_runner
-nb = open("00_start_here.py").read()
+nb = open("02_company_setup.py").read()
 names = re.findall(r'dbutils\.widgets\.(?:text|dropdown|multiselect|combobox)\("(\w+)"', nb) + list(nd_runner.VIEW_TABLE_WIDGET.values())
 labels = re.findall(r'dbutils\.widgets\.(?:text|dropdown|multiselect|combobox)\([^\n]*?, f?"(\d) [^"]*"\)', nb)
 ok = len(set(names)) <= 20 and "dbutils.notebook.run" not in nb and len(labels) == len(re.findall(r"dbutils\.widgets\.(?:text|dropdown|multiselect|combobox)\(", nb))
@@ -61,7 +61,7 @@ step "1 source tables in $CAT.$SRC" $?
 
 # 2. Import the repo (files and notebooks; gitignored files are skipped).
 databricks sync --full . "$FOLDER" >/dev/null 2>&1
-databricks workspace get-status "$FOLDER/00_start_here" -o json 2>/dev/null | jq -e '.object_type == "NOTEBOOK"' >/dev/null
+databricks workspace get-status "$FOLDER/02_company_setup" -o json 2>/dev/null | jq -e '.object_type == "NOTEBOOK"' >/dev/null
 step "2 repo imported to $FOLDER" $?
 
 NP=$(q "$SRC" "select concat_ws(',', collect_list(crm_campaign_id)) from input_crm_campaigns where campaign_type <> 'Paid'")
@@ -74,7 +74,7 @@ PARAMS=$(jq -n --arg c "$CAT" --arg s "$DST" --arg wh "$WH_CHOICE" --arg src "$C
 
 run_nb() {
   local body run st t0=$SECONDS
-  body=$(jq -n --arg p "$FOLDER/00_start_here" --argjson bp "$PARAMS" '{run_name: "nd_scratch_first_run", tasks: [{task_key: "start_here", notebook_task: {notebook_path: $p, base_parameters: $bp}}]}')
+  body=$(jq -n --arg p "$FOLDER/02_company_setup" --argjson bp "$PARAMS" '{run_name: "nd_scratch_first_run", tasks: [{task_key: "start_here", notebook_task: {notebook_path: $p, base_parameters: $bp}}]}')
   run=$(databricks jobs submit --json "$body" --no-wait -o json | jq -r .run_id)
   while :; do
     st=$(databricks jobs get-run "$run" -o json 2>/dev/null | jq -r '.state.life_cycle_state // empty')

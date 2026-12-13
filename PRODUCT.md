@@ -2,7 +2,7 @@
 
 ## Platform
 
-Databricks AI/BI dashboards, notebooks, SQL and Genie. An offline sample lets people without workspace access explore the decision.
+Databricks AI/BI dashboards, notebooks, SQL and Genie. A single Run all in 00_START_HERE opens the sample path. A separate company setup notebook connects customer data. An offline sample lets people without workspace access explore the decision.
 
 ## Users and purpose
 

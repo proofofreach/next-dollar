@@ -1,4 +1,4 @@
--- The staged plan as a table function, plan_stage. Not part of the build: step 6 of the Start here notebook and
+-- The staged plan as a table function, plan_stage. Not part of the build: step 6 of the Company setup notebook and
 -- scripts/test_loop.sh run this file before they show or accept a plan (the runner's stages stage and accept).
 -- Double-brace placeholders are job parameters; each becomes a SQL string literal. Tables are named relative to the schema set here.
 use identifier({{catalog}} || '.' || {{schema}});
@@ -13,7 +13,7 @@ returns table (
   target_scale DOUBLE, spend_per_day0 DOUBLE, booked0 DOUBLE, value0 DOUBLE, platform0 DOUBLE,
   predicted_b03 DOUBLE, predicted_b05 DOUBLE, predicted_b07 DOUBLE
 )
-comment 'The plan a person accepts in step 6 of the Start here notebook: each campaign with its direction, its arm (move_now, hold, unchanged) and its baseline. holdout is 0.5 (stage half as a test) or 0.'
+comment 'The plan a person accepts in step 6 of the Company setup notebook: each campaign with its direction, its arm (move_now, hold, unchanged) and its baseline. holdout is 0.5 (stage half as a test) or 0.'
 return
 with pl as (select * from plan_budget(0, 0.5, 1.5, 0.5, cast(null as string), extra_pct)),
 e as (select campaign_id, booked_conversions, booked_value, platform_conversions from campaign_economics),

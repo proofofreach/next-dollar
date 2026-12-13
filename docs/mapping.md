@@ -8,8 +8,8 @@ Ad platforms and CRMs rarely use the same campaign IDs. Next Dollar joins booked
 2. **Resolve (every build, no AI).** The `mapping` task (`src/mapping/10_map.sql`) builds `campaign_map_effective`. For each CRM campaign ID: an approved `campaign_map` row wins; else an ID that also exists in `input_spend` maps to itself (`exact`); else it is `unmatched`. A map row that points to a spend ID that does not exist is `map_target_missing`. A map row with a NULL source ID is `not_paid`.
 3. **Join.** `input_booked_mapped` is the booked table with the resolved spend ID. `gold` reads booked outcomes only from it. Unmapped rows are left out of every total.
 4. **Queue.** `unmatched_campaigns` lists CRM campaigns with booked outcome and no mapped ad campaign (`booked_no_spend`), and spend campaigns with no mapped booked outcome (`spend_no_booked`), largest first.
-5. **Propose (on demand).** Step 4 of the Start here notebook (stage `propose`: names and UTM, then `ai_similarity` when it is on; no channel tags, no setup agent), or the `next_dollar_setup` job, scores candidate pairs and writes `campaign_map_proposals`. Proposals change no number.
-6. **Approve (a person).** In step 4 of the Start here notebook, tick the links you checked, or `(all suggested)`, and the CRM campaigns that are not paid media. Set `apply_mapping` to `yes`. Each row is stored with your `current_user()`. The notebook then runs the gate again and shows the match rate before and after.
+5. **Propose (on demand).** Step 4 of the Company setup notebook (stage `propose`: names and UTM, then `ai_similarity` when it is on; no channel tags, no setup agent), or the `next_dollar_setup` job, scores candidate pairs and writes `campaign_map_proposals`. Proposals change no number.
+6. **Approve (a person).** In step 4 of the Company setup notebook, tick the links you checked, or `(all suggested)`, and the CRM campaigns that are not paid media. Set `apply_mapping` to `yes`. Each row is stored with your `current_user()`. The notebook then runs the gate again and shows the match rate before and after.
 
 Before this iteration, a booked campaign with no spend rows appeared in `campaign_daily` with zero spend. Now it goes to the queue and is left out of every total.
 
@@ -17,7 +17,7 @@ Before this iteration, a booked campaign with no spend rows appeared in `campaig
 
 ## Approve proposals
 
-Use step 4 of the Start here notebook (`00_start_here`). It writes `mapping_review_choices`: up to three candidates for each unmatched CRM campaign, for the 300 largest by booked share. Each choice reads `#12 | <CRM name> -> <ad campaign name> | 0.66 | 4.1% of booked`.
+Use step 4 of the Company setup notebook (`02_company_setup`). It writes `mapping_review_choices`: up to three candidates for each unmatched CRM campaign, for the 300 largest by booked share. Each choice reads `#12 | <CRM name> -> <ad campaign name> | 0.66 | 4.1% of booked`.
 
 - Tick the right link for each CRM campaign in **4 Approve these links**. Two ticks for one CRM campaign stop the cell with a message, and nothing is written.
 - `(all suggested)` ticks every suggested link (rank 1, confidence at or above `map_review_threshold`). It is a person's choice: the rows carry your user name, not `auto:`.

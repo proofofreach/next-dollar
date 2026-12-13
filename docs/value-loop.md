@@ -4,7 +4,7 @@
 
 ## How it works
 
-1. **Accept a plan.** Step 6 of the Start here notebook stores the plan in `plan_ledger` (one row: when, by whom, who decided, the arguments and the baseline) and `plan_ledger_lines` (one row per campaign). `accepted_by` is `current_user()`. Both tables are persistent: a rebuild keeps them, and `bundle destroy -t custom` keeps them.
+1. **Accept a plan.** Step 6 of the Company setup notebook stores the plan in `plan_ledger` (one row: when, by whom, who decided, the arguments and the baseline) and `plan_ledger_lines` (one row per campaign). `accepted_by` is `current_user()`. Both tables are persistent: a rebuild keeps them, and `bundle destroy -t custom` keeps them.
 2. **Stage the move.** With **stage half as a test** (the default), the campaigns the plan moves (planned scale at least 5% away from 1) are split into two halves within raises and within cuts: `move_now` and `hold`. The split alternates in the order of `xxhash64(plan_id, campaign_id)`, so nobody picks the halves, and the halves differ by at most one campaign per direction. The team moves the first half now. The second half is the comparison. This balances campaign counts. Raises and cuts can differ in size. Check the staged daily net change in step 6, even for a fixed budget.
 3. **Apply it.** `plan_to_execute` lists each campaign of the newest accepted plan with its current and its new daily spend and its arm.
 4. **Read it.** Every build recomputes `plan_readout_lines`, `plan_readout` (tables) and `response_evidence` (a view) from the current `campaign_daily`, in the `value_loop` task. Accepting or cancelling a plan recomputes them too. If your CRM restates old data, an old readout moves.
@@ -66,7 +66,7 @@ It cannot claim:
 
 ## Where it shows
 
-- **Dashboard:** the page "Did the move work?": the plans (accepted at, by, decided by, budget change, status, readable on), predicted against measured change with ranges, the measured b beside the assumed 0.5, the two halves, and the `claim_scope` sentence. With no plan: "No plan accepted yet. Accept one in the Start here notebook."
+- **Dashboard:** the page "Test results": the plans (accepted at, by, decided by, budget change, status, readable on), predicted against measured change with ranges, the measured b beside the assumed 0.5, the two halves, and the `claim_scope` sentence. With no plan: "No plan accepted yet. Accept one in the Company setup notebook."
 - **Brief:** the last section of `budget_brief`, `Last move`: the newest accepted plan, its status, predicted against measured, and the `claim_scope` sentence.
 - **Genie:** `plan_ledger`, `plan_readout` and `response_evidence` are attached. Genie answers "did the move work" from `plan_readout` and always returns the status and the interval.
 

@@ -6,9 +6,11 @@ Next Dollar runs inside Databricks. The [offline example](budget-review.html) wo
 
 ## Try it in ten minutes
 
-1. Open **Attribution & growth** in the synthetic B2B dashboard, or run [the channel query](#sql-for-the-weekly-review). Content Syndication has the cheapest reported lead at **$58.52**. Each sales-accepted opportunity costs **$2,955**, compared with **$1,338** for Paid Search. Ask sales which leads became real deals.
+Open [00_START_HERE](../00_START_HERE.py) in a [Databricks Git folder](no-cli.md) and choose **Run all**. Select **Open Budget review** after the build finishes.
+
+1. Open **Channels** in the synthetic B2B dashboard, or run [the channel query](#sql-for-the-weekly-review). Content Syndication has the cheapest reported lead at **$58.52**. Each sales-accepted opportunity costs **$2,955**, compared with **$1,338** for Paid Search. Ask sales which leads became real deals.
 2. Open **Budget review**. Compare holding spend with **Smaller moves** (±10% per eligible campaign) and the full plan (±50%). Check how much spend the planner covers. Use **SQL evidence** to inspect the calculation.
-3. Open the interactive stress test, select **Run all** and try the full plan at 41% and 40%. In this demo, the decision flips. The slider controls how much of the expected gain from increases comes through while losses from cuts stay fixed. It says nothing about the probability of success.
+3. Open the sample review in the notebook and try the full plan at 41% and 40%. In this demo, the decision flips. The slider controls how much of the expected gain from increases comes through while losses from cuts stay fixed. It says nothing about the probability of success.
 
 ## A $60,000 monthly decision
 
@@ -52,7 +54,7 @@ If win rates and margins are comparable, search can absorb more demand, and trac
    scripts/install.sh custom --schema growth_budget --var primary_outcome=booked --var maturity_days=45
    ```
 
-   On an empty schema, exit 2 directs you to **Start here**. In steps 2–4, connect the [input views](input-contract.md), review the checks and approve correct [campaign links](mapping.md). Rerun the command. Use an agreed rolling window in the source views so historical campaigns do not receive new budget. Preserve any baseline and evaluation dates needed for active tests.
+   On an empty schema, exit 2 directs you to **Company setup**. In steps 2–4, connect the [input views](input-contract.md), review the checks and approve correct [campaign links](mapping.md). Rerun the command. Use an agreed rolling window in the source views so historical campaigns do not receive new budget. Preserve any baseline and evaluation dates needed for active tests.
 
 4. **Finance and sales** compare spend with ad statements and booked counts with a trusted CRM report for the same cohorts. Supply `readiness_reference` to automate the CRM comparison. Without it, the project skips that check. The [default checks](readiness.md) require 28 mature spend days, 90% date coverage and 80% of booked outcomes mapped. The CRM tolerance is 2% when supplied. Missing days count as zero. A passing build can still have wrong links. Hold if missing data could reverse the decision.
 
@@ -73,9 +75,9 @@ Copy one line into the team decision log each week.
 
 ## When the built-in test makes sense
 
-Only the fixed-budget default ±50% plan connects to **Start here → Step 6**. Use it only if you would run that plan. Smaller moves and custom pilots stay outside the acceptance log. The model assumes a common response curve, so a saturated campaign can make even a promising plan lose value.
+Only the fixed-budget default ±50% plan connects to **Company setup → Step 6**. Use it only if you would run that plan. Smaller moves and custom pilots stay outside the acceptance log. The model assumes a common response curve, so a saturated campaign can make even a promising plan lose value.
 
-With **stage half as a test**, check the staged daily net spend before acceptance. Half the campaigns by count can represent much more than half the dollars. Apply only the assigned changes manually. Keep the comparison campaigns unchanged. Rebuild and open **Did the move work?** after 28 evaluation days plus the conversion lag.
+With **stage half as a test**, check the staged daily net spend before acceptance. Half the campaigns by count can represent much more than half the dollars. Apply only the assigned changes manually. Keep the comparison campaigns unchanged. Rebuild and open **Test results** after 28 evaluation days plus the conversion lag.
 
 A readout needs at least eight qualifying campaigns, with both groups represented for raises and cuts. Moves must be at least 5%, with at least 30 baseline and five evaluation conversions per campaign. Even then the result can be inconclusive. The [readout](value-loop.md) estimates the pooled response of attributed conversion counts. It cannot tell you which individual campaign caused extra sales.
 

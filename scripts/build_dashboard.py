@@ -19,7 +19,6 @@ DATASETS = {
                "value": "booked value", "maturity_days": 0, "primary": "booked", "currency": "USD"},
 }
 
-RED, GREEN, GREY = "#D1495B", "#2A9D8F", "#9AA5B1"
 MONEY2, MONEY0, MONEY_UNIT = None, None, None  # set by set_currency()
 
 
@@ -41,17 +40,6 @@ PCT1 = {"type": "number-percent", "decimalPlaces": {"type": "exact", "places": 1
 INT = {"type": "number-plain", "abbreviation": "compact", "decimalPlaces": {"type": "max", "places": 1}}
 NUM0 = {"type": "number", "decimalPlaces": {"type": "exact", "places": 0}}
 NUM2 = {"type": "number", "decimalPlaces": {"type": "exact", "places": 2}}
-
-VERDICT_COLORS = [
-    {"value": "Looks better in platform report", "color": RED},
-    {"value": "Looks worse in platform report", "color": GREEN},
-    {"value": "Same in both", "color": GREY},
-]
-VERDICT_VALUE_COLORS = [
-    {"value": "Looks better on platform count than on booked value", "color": RED},
-    {"value": "Looks worse on platform count than on booked value", "color": GREEN},
-    {"value": "Same in both", "color": GREY},
-]
 
 
 def lines(sql):
@@ -77,16 +65,6 @@ def text(name, md, p):
     return {"widget": {"name": name, "multilineTextboxSpec": {"lines": [md]}}, "position": p}
 
 
-def counter(name, title, fieldname, fmt, p, desc=None):
-    frame = {"title": title, "showTitle": True}
-    if desc:
-        frame.update({"showDescription": True, "description": desc})
-    return {"widget": {"name": name, "queries": q("ds_kpi", [field(fieldname)]),
-                       "spec": {"version": 2, "widgetType": "counter",
-                                "encodings": {"value": {"fieldName": fieldname, "format": fmt}},
-                                "frame": frame}}, "position": p}
-
-
 def chart(name, ds, fields, spec, p, orders=None):
     return {"widget": {"name": name, "queries": q(ds, fields, orders=orders), "spec": spec}, "position": p}
 
@@ -110,7 +88,7 @@ def table(name, ds, cols, title, desc, p):
 
 
 def loop_page():
-    """The page "Did the move work?": accepted plans (src/loop/10_loop.sql), predicted against measured change, the
+    """The page "Test results": accepted plans (src/loop/10_loop.sql), predicted against measured change, the
     measured b beside the assumed 0.5, and the two halves. Every dataset runs with an empty ledger."""
     plans_sql = """SELECT CAST(accepted_at AS DATE) AS accepted_on, accepted_by, decided_by,
        CASE WHEN coalesce(extra_pct, 0) = 0 THEN 'rebalance' ELSE concat(format_number(100 * extra_pct, 1), '%') END AS budget_change,
@@ -118,7 +96,7 @@ def loop_page():
 FROM plan_readout
 UNION ALL
 SELECT CAST(NULL AS DATE), CAST(NULL AS STRING), CAST(NULL AS STRING), CAST(NULL AS STRING), CAST(NULL AS STRING), 'none', CAST(NULL AS DATE),
-       'No plan accepted yet. Accept one in the Start here notebook.'
+       'No plan recorded. Review a plan first. An analyst can stage a test in Company setup, step 6.'
 WHERE NOT EXISTS (SELECT 1 FROM plan_ledger WHERE status = 'accepted')
 ORDER BY accepted_on DESC NULLS LAST, read_type"""
     change_sql = """SELECT CAST(accepted_at AS DATE) AS accepted_on, read_type, status, predicted_change, predicted_low, predicted_high,
@@ -139,10 +117,9 @@ WHERE l.read_type IN ('booked', 'observational')
 GROUP BY ALL
 ORDER BY accepted_on DESC, direction, arm"""
     layout = [
-        text("loop-header", "## Did the move work?\n\nWhen you accept a plan in the Start here notebook (step 6), the campaigns it moves are split at random "
-             "into two halves: one moves now, one holds. Later builds compare the two halves in booked conversions. Read the status first. "
-             "Only status *read* has a verdict; *not_enough_power* means the test cannot tell a weak response from a strong one, not that there "
-             f"is no effect.\n\n**{CLAIM_SCOPE}**", pos(0, 0, 12, 4)),
+        text("loop-header", "# Did the move work?\n\nRead the status and data date first. Only **read** has a verdict. "
+             "**not_enough_power** means the result is inconclusive. A staged test compares moved campaigns with a random holdout. "
+             "Without a holdout, changes are observational.\n\n" + CLAIM_SCOPE, pos(0, 0, 12, 4)),
         table("loop-plans", "ds_loop_plans", [("accepted_on", "Accepted", None), ("accepted_by", "By", None), ("decided_by", "Decided by", None),
                                               ("budget_change", "Budget change", None), ("read_type", "Read", None), ("status", "Status", None),
                                               ("readable_on", "Readable on (data date)", None), ("text", "What it says", None)],
@@ -206,6 +183,21 @@ order by plan, realization"""
 select *, abs(primary_move - platform_move) as gap from moves
 where primary_move * platform_move < 0 and (select count(*) from review) = 3
 order by gap desc, campaign_id limit 10"""
+    moves = """, recent as (
+  select campaign_id, max(date) filter (where spend > 0) as last_spend
+  from campaign_daily group by campaign_id
+), changes as (
+  select campaign_id, channel, spend_before,
+         round(max(spend_after) filter (where plan_id = 1) - spend_before, 2) as smaller,
+         round(max(spend_after) filter (where plan_id = 0) - spend_before, 2) as full_move,
+         round(max(spend_after) filter (where plan_id = 2) - spend_before, 2) as platform_move
+  from plans group by campaign_id, channel, spend_before
+)
+select c.*, abs(full_move) as magnitude,
+       if(datediff(r.as_of_date, d.last_spend) < 14, 'Recent spend', 'Verify activity') as availability
+from changes c join recent d using (campaign_id) cross join run_settings r
+where (select count(*) from review) = 3
+order by magnitude desc, campaign_id"""
     health = """select r.mature_through as spend_through, r.period_days as spend_days,
        r.as_of_date as data_through, e.eligible, e.campaigns, e.budget,
        case when c.checks <> 12 or c.failed > 0 or not c.matches then 'Stop and rebuild'
@@ -234,23 +226,24 @@ order by case status when 'fail' then 0 when 'warn' then 1 else 2 end, check_id"
                     ("flips", "Opposite campaign moves", common + flips),
                     ("health", "Input coverage", health),
                     ("issues", "Checks to review", issues)]]
+    datasets.append(dict(name="ds_moves", displayName="Proposed campaign changes", queryLines=lines(common + moves)))
     unit = DATASETS[dataset]["value"] if value else DATASETS[dataset]["booked"]
     source = {"demo": "Synthetic B2B", "criteo": "Criteo · 2017", "custom": "Your campaigns"}[dataset]
-    caption = ("Compare changes in **" + unit + "** against keeping current spend. "
-               "Each cap applies per campaign. Spend is in " + MONEY_UNIT + ". "
-               "Use **SQL evidence** to check the numbers.")
+    caption = ("Compare projected changes in **" + unit + "** against keeping current spend. "
+               "These scenarios assume a response to spend. Each cap applies per campaign. Spend is in " + MONEY_UNIT + ". "
+               "See **Data checks** for warnings and **SQL evidence** for calculations.")
     if notebook_url:
         caption += f" [Open the interactive stress test]({notebook_url}) and select **Run all**."
     fmt = dict(MONEY0 if value else INT, decimalPlaces={"type": "max", "places": 2})
     spend = dict(MONEY0, decimalPlaces={"type": "max", "places": 2})
     cols = [("plan", "Plan", None), ("decision", "Next step", None),
-            ("shifted", "Spend shifted", spend), ("modeled", "Base change", fmt)]
+            ("shifted", "Spend shifted", spend), ("modeled", "Projected change", fmt)]
     if synthetic:
-        cols.append(("saturated", "If saturated", fmt))
+        cols.append(("saturated", "Synthetic saturation case", fmt))
     cols += [("break_even", "Break-even", PCT1)]
     comparison = table("review-plans", "ds_review_plan", cols, "Which plan merits a test?",
                        "Compare equal budgets. " + ("The saturation case uses hidden synthetic curves. " if synthetic else "") +
-                       "Over 100% means even the full projected gain falls short.", pos(0, 3, 12, 5))
+                       "Over 100% means even the full projected gain falls short.", pos(0, 7, 12, 5))
     query = comparison["widget"]["queries"][0]["query"]
     query["fields"].append(field("plan_id"))
     query["orders"] = [{"direction": "ASC", "expression": "`plan_id`"}]
@@ -269,166 +262,137 @@ order by case status when 'fail' then 0 when 'warn' then 1 else 2 end, check_id"
                                        "displayName": "Plan"}},
                "frame": frame("What if raises fall short?",
                               "Losses from cuts stay fixed. Below zero, holding spend wins. This is a scenario, not a probability.")},
-              pos(0, 8, 6, 8)),
+              pos(0, 12, 6, 8)),
         table("review-flips", "ds_review_flips",
               [("campaign_id", "Campaign", None), ("channel", "Channel", None),
                ("primary_move", "Books", spend), ("platform_move", "Platform", spend)],
               "Where the two plans disagree", "Largest opposite spend changes at ±50%. Positive adds spend. Negative cuts it.",
-              pos(6, 8, 6, 8)),
+              pos(6, 12, 6, 8)),
         table("review-health", "ds_review_health",
               [("action", "Input status", None), ("spend_through", "Spend through", None),
                ("spend_days", "Spend days", NUM0), ("data_through", "Data through", None),
                ("eligible", "Eligible", NUM0), ("campaigns", "Total", NUM0), ("budget", "Budget", spend),
                ("warnings", "Warnings", NUM0), ("skipped", "Not checked", NUM0)],
               "What the plan covers", "Positive spend and at least 30 booked conversions. If the comparison is empty, check the build.",
-              pos(0, 16, 12, 4)),
+              pos(0, 3, 12, 4)),
         table("review-issues", "ds_review_issues", [("result", "Status", None), ("check_id", "Check", None),
               ("detail", "Finding", None), ("next_step", "Next step", None)],
               "Before changing spend", "Resolve warnings and verify missing comparisons. No rows means all checks passed.",
               pos(0, 20, 12, 5)),
         text("review-limit", "**Model assumptions** · Each campaign’s outcome scales with the square root of spend. "
              "Booked outcomes reflect advertiser attribution. A gain here does not establish incremental impact. "
-             "Check the staged daily cost in Start here before accepting.", pos(0, 25, 12, 3))]
-    flips_query = layout[3]["widget"]["queries"][0]["query"]
+             "Check daily cost in Company setup before accepting.", pos(0, 25, 12, 3))]
+    # Keep the reading order consistent with the visual grid, including narrow screens.
+    layout.sort(key=lambda item: (item["position"]["y"], item["position"]["x"]))
+    flips_query = next(item["widget"] for item in layout if item["widget"]["name"] == "review-flips")["queries"][0]["query"]
     flips_query["fields"].append(field("gap"))
     flips_query["orders"] = [{"direction": "DESC", "expression": "`gap`"}]
-    evidence = [text("sql-header", "# SQL evidence\n\nRun in the installed schema. Start with the shared query, then append one ending. "
+    evidence = [text("sql-header", "# SQL evidence\n\nRun in the installed schema. For plans, curves and moves, append one ending to the shared query. From Coverage onward, run each query on its own. "
                      "The curve only changes gains on raises. Break-even equals losses divided by gains.", pos(0, 0, 12, 3))]
-    y = 3
     for key, title, statement in [("plans", "Shared query", common), ("compare", "Plan comparison", summary),
                                   ("stress", "Sensitivity curve", response), ("switch", "Opposite moves", flips),
-                                  ("coverage", "Coverage · standalone", health), ("checks", "Input checks · standalone", issues)]:
-        height = 4 + (len(statement.splitlines()) + 1) // 2
-        evidence.append(text("sql-" + key, f"### {title}\n\n```sql\n{statement.strip()}\n```", pos(0, y, 12, height)))
-        y += height
+                                  ("moves", "Campaign moves", moves), ("coverage", "Coverage · standalone", health), ("checks", "Input checks · standalone", issues)]:
+        add_sql(evidence, key, title, statement)
     return layout, evidence, datasets
+
+
+def add_sql(evidence, key, title, statement):
+    last = evidence[-1]["position"]
+    height = 4 + (len(statement.splitlines()) + 1) // 2
+    evidence.append(text("sql-" + key, f"### {title}\n\n```sql\n{statement.strip()}\n```",
+                         pos(0, last["y"] + last["height"], 12, height)))
 
 
 def build(dataset, primary, notebook_url=None):
     cfg = DATASETS[dataset]
     value = primary == "value"
-    lab = {"value": f"Planned on {cfg['value']}", "booked": f"Planned on {cfg['booked_short']}", "platform": f"Planned on {cfg['platform']}"}
+    review, evidence, datasets = review_pages(dataset, primary, notebook_url)
+    results, result_datasets = loop_page()
+    datasets.extend(result_datasets)
 
-    campaigns_sql = f"""SELECT g.campaign_id, g.channel, g.spend, g.platform_conversions, g.booked_conversions, g.booked_share,
-       g.cpa_platform, g.cpa_booked, g.cpa_rank_platform, g.cpa_rank_booked, g.booked_value, g.value_per_dollar, g.value_rank,
-       s.verdict, s.verdict_value, p.spend_after AS rebalance_spend, p.spend_change AS rebalance_change,
-       CASE WHEN p.spend_change > 1 THEN 'Raise' WHEN p.spend_change < -1 THEN 'Cut' ELSE 'Hold' END AS rebalance_action
-FROM campaign_economics g
-JOIN attribution_swing s USING (campaign_id)
-JOIN rebalance_plan p USING (campaign_id)
-WHERE g.reliable"""
+    def dataset_sql(name, title, statement):
+        datasets.append({"name": name, "displayName": title, "queryLines": lines(statement)})
 
-    kpi_sql = """WITH e AS (SELECT SUM(spend) AS spend, SUM(booked_conversions) AS booked, SUM(platform_conversions) AS platform,
-                  SUM(booked_value) AS booked_value FROM campaign_economics),
-r AS (SELECT * FROM scenario_summary WHERE elasticity = 0.5 AND scenario = 'next_10pct'),
-p AS (SELECT primary_outcome FROM run_settings)
-SELECT e.spend / e.booked AS cpa_booked,
-       e.booked / e.platform AS booked_share,
-       e.booked_value / e.spend AS value_per_dollar,
-       (SELECT gain_total FROM r JOIN p ON r.optimize_on = p.primary_outcome) AS plan_gain_next_10pct,
-       (SELECT cost_per_extra_conversion FROM r JOIN p ON r.optimize_on = p.primary_outcome) AS marginal_cpa_next_10pct,
-       (SELECT value_per_extra_dollar FROM r JOIN p ON r.optimize_on = p.primary_outcome) AS value_per_extra_dollar_next_10pct,
-       (SELECT loss_pct_of_reference FROM r WHERE optimize_on = 'platform') AS loss_pct_of_reference
-FROM e"""
-
-    case_obj = " ".join(f"WHEN '{k}' THEN '{v}'" for k, v in lab.items())
-    scen_sql = f"""SELECT concat('b = ', cast(elasticity AS string)) AS elasticity_label,
-       CASE optimize_on {case_obj} END AS plan_rule,
-       gain_total
-FROM scenario_summary
-WHERE scenario = 'next_10pct'
-ORDER BY elasticity, optimize_on"""
-
-    brief_sql = "SELECT seq, section, text FROM brief_next_10pct ORDER BY seq"
-    verdict_sql = "SELECT verdict, COUNT(*) AS campaigns, SUM(spend) AS spend\nFROM attribution_swing GROUP BY verdict"
-    channel_sql = """SELECT `Channel` AS channel, MEASURE(`Booked Share`) AS booked_share, MEASURE(`CPA Platform`) AS cpa_platform,
-       MEASURE(`CPA Booked`) AS cpa_booked, MEASURE(`Value per Dollar`) AS value_per_dollar, MEASURE(`Spend`) AS spend
-FROM reconciliation_metrics
-GROUP BY ALL
-ORDER BY cpa_platform"""
-    weekly_sql = """SELECT `Week` AS week, MEASURE(`Platform Conversions`) AS platform_conversions, MEASURE(`Booked Conversions`) AS booked_conversions
-FROM reconciliation_metrics
-GROUP BY ALL
-ORDER BY week"""
-    weekly_share_sql = """SELECT DATE_TRUNC('WEEK', date) AS week,
-       CASE WHEN BOOL_AND(mature) THEN 'Mature' ELSE 'Not yet mature' END AS maturity,
-       SUM(booked_conversions) / SUM(platform_conversions) AS booked_share
-FROM campaign_daily
-GROUP BY ALL
-ORDER BY week"""
-    truth_sql = """SELECT world,
-       CASE plan WHEN 'value_led' THEN 'value_led (shipped, b = 0.5)' ELSE plan END AS plan,
-       share_of_attainable_gain, pct_vs_today
-FROM truth_scores
-WHERE scenario = 'next_10pct' AND plan IN ('pro_rata', 'platform_led', 'booked_led', 'value_led')
-  AND (assumed_b = 0.5 OR plan = 'pro_rata')
-ORDER BY world, plan"""
-
-    header = ("# Where should the next dollar go?\n\n"
-              "**Platform** counts are what the ad platforms report. **Booked** counts are what your own books credit to each campaign. "
-              "Check input warnings before acting. "
-              "The plans assume one diminishing-returns curve for every campaign (outcome grows with spend^0.5) and keep each campaign "
-              "within 50% to 150% of today's spend. If efficient campaigns are saturated, moving spend can hurt. Compare smaller moves in the Budget review notebook. "
-              "Ask the linked Genie agent for any other budget, cap or assumption, or for a brief. "
-              f"Spend, costs and value are in {MONEY_UNIT}.")
+    # Match the mature-period totals in the weekly review. Include excluded campaigns in channel economics.
+    dataset_sql("ds_channel", "Channel economics", """select channel, sum(spend) as spend,
+       try_divide(sum(spend), sum(platform_conversions)) as platform_cost,
+       try_divide(sum(spend), sum(booked_conversions)) as booked_cost,
+       sum(booked_conversions) as booked,
+       try_divide(sum(booked_value), sum(spend)) as value_per_unit,
+       try_divide(sum(if(reliable, spend, 0)), sum(spend)) as coverage
+from campaign_economics group by channel order by booked_cost nulls last""")
+    dataset_sql("ds_weekly", "Weekly attribution", """select `Week` as week,
+       measure(`Platform Conversions`) as platform, measure(`Booked Conversions`) as booked
+from reconciliation_metrics group by all order by week""")
+    platform = "Cost per lead" if dataset == "demo" else "Cost per platform conversion"
+    booked = "Cost per opportunity" if dataset == "demo" else "Cost per booked conversion"
+    columns = [("channel", "Channel", None), ("spend", "Spend", MONEY0),
+               ("platform_cost", platform, MONEY2), ("booked_cost", booked, MONEY2),
+               ("booked", cfg["booked_short"].capitalize(), NUM0)]
     if value:
-        newest = f" The newest {cfg['maturity_days']} days are left out." if cfg["maturity_days"] else ""
-        header += (f"\n\nPlatform count = {cfg['platform']}. Booked = {cfg['booked']}, dated by lead day. "
-                   f"Value = {cfg['value']}, in {MONEY_UNIT}.{newest}")
+        columns.append(("value_per_unit", cfg["value"].capitalize() + " per unit spent", NUM2))
+    columns.append(("coverage", "Eligible spend", PCT1))
+    intro = ("Compare Content Syndication with Paid Search. Which buys cheaper leads? Which buys cheaper sales opportunities? "
+             "Pipeline measures potential deal value. Check win rates before raising spend." if dataset == "demo" else
+             f"Compare {cfg['platform']} with {cfg['booked']}. Verify that platforms count the same event before comparing costs.")
+    channels = [
+        text("channels-header", "# Which channels earn more budget?\n\n" + intro, pos(0, 0, 12, 3)),
+        table("channel-costs", "ds_channel", columns, "What each outcome costs",
+              f"All campaigns in the mature window, including exclusions. Spend and costs in {MONEY_UNIT}. Blank ratios lack a denominator.",
+              pos(0, 3, 12, 7))]
 
-    loss_counter = counter("kpi-platform-loss", "Outcome lost by planning on platform numbers", "loss_pct_of_reference", PCT1, None,
-                           "Whole budget plus 10%, planned on the platform count, against the same budget planned on the books. b = 0.5.")
-    scen_colors = [{"value": lab[primary], "color": GREEN}, {"value": lab["platform"], "color": RED}]
-    if value:
-        scen_colors.append({"value": lab["booked"], "color": GREY})
-    next10 = chart("next-10pct", "ds_scenarios", [field("elasticity_label"), field("plan_rule"), field("gain_total")],
-                   {"version": 3, "widgetType": "bar", "mark": {"layout": "group"},
-                    "encodings": {"x": {"fieldName": "elasticity_label", "scale": {"type": "categorical"}, "displayName": "Assumed diminishing returns"},
-                                  "y": {"fieldName": "gain_total", "scale": {"type": "quantitative"},
-                                        "displayName": "Gain against today" + (f" (pipeline, {MONEY_UNIT})" if value else " (booked conversions)"),
-                                        "format": MONEY0 if value else INT},
-                                  "color": {"fieldName": "plan_rule", "scale": {"type": "categorical", "mappings": scen_colors}, "displayName": "Plan"},
-                                  "label": {"show": True}},
-                    "frame": frame("Plan gain with 10% more budget: which count you plan on",
-                                   "Total gain against today, scored on the books. Assumed curve.")},
-                   None)
-    rebalance = chart("rebalance-moves", "ds_campaigns", [field("campaign_id"), field("rebalance_change"), field("rebalance_action")],
-                      {"version": 3, "widgetType": "bar",
-                       "encodings": {"x": {"fieldName": "campaign_id", "scale": {"type": "categorical", "sort": {"by": "value"}}, "displayName": "Campaign"},
-                                     "y": {"fieldName": "rebalance_change", "scale": {"type": "quantitative"}, "displayName": "Spend change", "format": MONEY0},
-                                     "color": {"fieldName": "rebalance_action", "scale": {"type": "categorical", "mappings": [
-                                         {"value": "Raise", "color": GREEN}, {"value": "Cut", "color": RED}, {"value": "Hold", "color": GREY}]}, "displayName": "Action"}},
-                       "frame": frame("Rebalance plan: spend change by campaign",
-                                      "Money moves toward campaigns with more booked outcome per unit of spend, within 50% to 150% of current spend.")},
-                      None, orders=[{"direction": "ASC", "expression": "`rebalance_change`"}])
-    brief = chart("brief", "ds_brief", [field("seq"), field("section"), field("text")],
-                  {"version": 2, "widgetType": "table",
-                   "encodings": {"columns": [{"fieldName": "section", "displayName": "Section"}, {"fieldName": "text", "displayName": "Brief"}]},
-                   "frame": frame("Decision brief: add 10%", "From budget_brief(extra_pct => 0.10). Ask Genie for a brief on any other budget.")},
-                  None, orders=[{"direction": "ASC", "expression": "`seq`"}])
+    for x, key, title in [(0, "platform_cost", platform), (6, "booked_cost", booked)]:
+        channels.append(chart("bars-" + key, "ds_channel", [field("channel"), field(key), field("platform_cost")] if x else
+                              [field("channel"), field(key)],
+                              {"version": 3, "widgetType": "bar",
+                               "encodings": {"x": {"fieldName": key, "scale": {"type": "quantitative"},
+                                                   "displayName": MONEY_UNIT, "format": MONEY2},
+                                             "y": {"fieldName": "channel", "scale": {"type": "categorical"}, "displayName": "Channel"},
+                                             "label": {"show": True}},
+                               "frame": frame(title, "Lower is better. Compare the two rankings.")},
+                              pos(x, 10, 6, 7), orders=[{"direction": "ASC", "expression": "`platform_cost`"}]))
+    channels.append(chart("weekly", "ds_weekly", [field(k) for k in ("week", "platform", "booked")],
+                          {"version": 3, "widgetType": "line",
+                           "encodings": {"x": {"fieldName": "week", "scale": {"type": "temporal"}, "displayName": "Week"},
+                                         "y": {"scale": {"type": "quantitative"}, "fields": [
+                                             {"fieldName": "platform", "displayName": cfg["platform"].capitalize()},
+                                             {"fieldName": "booked", "displayName": cfg["booked"].capitalize()}]}},
+                           "frame": frame("Are the two counts moving together?",
+                                          "Mature weeks only. First and last weeks can be partial. Check gaps in Data checks.")},
+                          pos(0, 17, 12, 7)))
 
-    table_cols = [("campaign_id", "Campaign", None), ("channel", "Channel", None), ("spend", "Spend", MONEY0),
-                  ("platform_conversions", "Platform count", NUM0), ("booked_conversions", "Booked", NUM0),
-                  ("booked_share", "Booked share", PCT0), ("cpa_platform", "Cost per platform conv.", MONEY2), ("cpa_booked", "Cost per booked", MONEY2)]
-    if value:
-        table_cols += [("booked_value", "Pipeline", MONEY0), ("value_per_dollar", "Pipeline per unit of spend", NUM2), ("verdict_value", "Platform vs books", None)]
-    else:
-        table_cols += [("verdict", "Platform vs books", None)]
-    table_cols += [("rebalance_action", "Rebalance", None), ("rebalance_spend", "Spend after rebalance", MONEY0)]
-    campaign_table = chart("campaign-table", "ds_campaigns", [field(c) for c, _, _ in table_cols],
-                           {"version": 2, "widgetType": "table",
-                            "encodings": {"columns": [dict({"fieldName": c, "displayName": d}, **({"format": f} if f else {})) for c, d, f in table_cols]},
-                            "frame": {"title": "Campaign detail (campaigns with 30+ booked)", "showTitle": True}},
-                           None)
-    footer = text("footer", "Booked counts are the advertiser's attribution, not proven incrementality. The diminishing-returns exponent is an assumption: "
-                            "scenario_summary shows b = 0.3 and 0.7, and response_curves holds per-campaign fits as a check. Test before moving money. "
-                            "On synthetic data this method lost money when the best campaigns were saturated. See docs/truth-scoring.md.", None)
+    moves = [
+        text("moves-header", "# Where would spend move?\n\n"
+             f"Compare changes in {MONEY_UNIT} over the full review period. Positive adds spend. Negative cuts it. "
+             "Use the ±10% column for a smaller test. Confirm daily limits and whether campaigns are still running.",
+             pos(0, 0, 12, 3)),
+        table("campaign-moves", "ds_moves", [
+            ("campaign_id", "Campaign", None), ("channel", "Channel", None), ("spend_before", "Current spend", MONEY2),
+            ("smaller", "Change ±10%", MONEY2), ("full_move", "Change ±50%", MONEY2),
+            ("platform_move", "Platform ±50%", MONEY2), ("availability", "Activity", None)],
+            "Same budget, three approaches", "The first two changes use " + cfg[primary] +
+            ". The third uses platform counts. Check recent spend. If this table is empty, review Data checks and rebuild.",
+            pos(0, 3, 12, 10)),
+        table("campaign-excluded", "ds_excluded", [("campaign_id", "Campaign", None), ("channel", "Channel", None),
+              ("spend", "Spend", MONEY2), ("booked_conversions", "Booked", NUM2), ("reason", "Reason", None)],
+              "Left out of all plans", "Excluded spend stays in place. No rows means every campaign qualified.",
+              pos(0, 13, 12, 6))]
+    mq = moves[1]["widget"]["queries"][0]["query"]
+    mq["fields"].append(field("magnitude"))
+    mq["orders"] = [{"direction": "DESC", "expression": "`magnitude`"}]
+    dataset_sql("ds_excluded", "Excluded campaigns", """select campaign_id, channel, spend, booked_conversions,
+       if(spend <= 0, 'No positive spend', 'Fewer than 30 booked conversions') as reason
+from campaign_economics where not reliable order by spend desc""")
+    # Keep expansion separate from redistributing the same total budget.
+    dataset_sql("ds_brief", "Optional growth scenario", "select seq, section, text from brief_next_10pct order by seq")
+    brief = table("growth-brief", "ds_brief", [("section", "Section", None), ("text", "Brief", None)],
+                  "Separate scenario · What if the budget grew by 10%?",
+                  "This increases total spend. The ±10% column above keeps the total fixed.", pos(0, 19, 12, 9))
+    bq = brief["widget"]["queries"][0]["query"]
+    bq["fields"].append(field("seq"))
+    bq["orders"] = [{"direction": "ASC", "expression": "`seq`"}]
+    moves.append(brief)
 
-    def place(w, p):
-        w["position"] = p
-        return w
-
-    # Input checks and the unmatched queue: one row above the footer on every dataset.
     readiness_sql = """SELECT check_id, severity,
        CASE WHEN status = 'pass' AND value IS NULL AND check_id IN ('crm_tieout', 'immature_cohorts')
             THEN 'not checked' ELSE status END AS status, value, threshold, detail, next_step
@@ -438,169 +402,40 @@ ORDER BY CASE status WHEN 'fail' THEN 0 WHEN 'warn' THEN 1 ELSE 2 END, check_id"
 FROM unmatched_campaigns
 WHERE size_rank <= 10
 ORDER BY side, size_rank"""
-    readiness = chart("readiness", "ds_readiness", [field(c) for c in ("check_id", "severity", "status", "value", "threshold", "detail", "next_step")],
-                      {"version": 2, "widgetType": "table",
-                       "encodings": {"columns": [{"fieldName": "check_id", "displayName": "Check"}, {"fieldName": "severity", "displayName": "Severity"},
-                                                 {"fieldName": "status", "displayName": "Status"}, {"fieldName": "value", "displayName": "Value", "format": NUM2},
-                                                 {"fieldName": "threshold", "displayName": "Threshold", "format": NUM2},
-                                                 {"fieldName": "detail", "displayName": "Detail"},
-                                                 {"fieldName": "next_step", "displayName": "Next step"}]},
-                       "frame": frame("Input checks of the last build", "Hard checks stop the build. Soft checks warn.")}, None)
-    unmatched = chart("unmatched", "ds_unmatched", [field(c) for c in ("side", "campaign_id", "campaign_name", "booked_value", "booked_conversions", "spend")],
-                      {"version": 2, "widgetType": "table",
-                       "encodings": {"columns": [{"fieldName": "side", "displayName": "Side"}, {"fieldName": "campaign_id", "displayName": "Campaign"},
-                                                 {"fieldName": "campaign_name", "displayName": "Name"},
-                                                 {"fieldName": "booked_value", "displayName": "Booked value", "format": MONEY0},
-                                                 {"fieldName": "booked_conversions", "displayName": "Booked", "format": NUM0},
-                                                 {"fieldName": "spend", "displayName": "Spend", "format": MONEY0}]},
-                       "frame": frame("Unmatched campaigns (top 10 per side)",
-                                      "Booked outcomes with no mapped ad campaign, and spend with no booked outcome. Map them in campaign_map.")}, None)
 
-    if value:
-        layout = [
-            text("header", header, pos(0, 0, 12, 4)),
-            counter("kpi-value-per-dollar", f"{cfg['value'].capitalize()} per unit of spend today", "value_per_dollar", NUM2, pos(0, 4, 2, 3),
-                    "Booked value / spend, mature window"),
-            counter("kpi-booked-share", f"{cfg['platform'].capitalize()} that became {cfg['booked_short']}", "booked_share", PCT1, pos(2, 4, 2, 3),
-                    "Booked / platform count, mature window"),
-            counter("kpi-gain", "Plan gain, next 10%", "plan_gain_next_10pct", MONEY0, pos(4, 4, 3, 3),
-                    "Assumed curve, b = 0.5. See the chart for the range."),
-            counter("kpi-marginal", f"Model: {cfg['value']} per extra unit of spend, next 10%", "value_per_extra_dollar_next_10pct", NUM2, pos(7, 4, 2, 3),
-                    "Assumed curve, b = 0.5. Not a measurement."),
-            place(loss_counter, pos(9, 4, 3, 3)),
-            chart("channel-trap", "ds_channel", [field("channel"), field("cpa_platform")],
-                  {"version": 3, "widgetType": "bar",
-                   "encodings": {"x": {"fieldName": "cpa_platform", "scale": {"type": "quantitative"}, "displayName": "Cost per lead", "format": MONEY2},
-                                 "y": {"fieldName": "channel", "scale": {"type": "categorical", "sort": {"by": "x"}}, "displayName": "Channel"},
-                                 "label": {"show": True}},
-                   "frame": frame("Cost per lead by channel", "The cheapest leads are not the cheapest pipeline.")},
-                  pos(0, 7, 6, 6)),
-            chart("channel-trap-value", "ds_channel", [field("channel"), field("value_per_dollar"), field("cpa_platform")],
-                  {"version": 3, "widgetType": "bar",
-                   "encodings": {"x": {"fieldName": "value_per_dollar", "scale": {"type": "quantitative"}, "displayName": "Pipeline per unit of spend", "format": NUM2},
-                                 "y": {"fieldName": "channel", "scale": {"type": "categorical"}, "displayName": "Channel"},
-                                 "label": {"show": True}},
-                   "frame": frame("Pipeline per unit of spend by channel", "The cheapest leads are not the cheapest pipeline.")},
-                  pos(6, 7, 6, 6), orders=[{"direction": "ASC", "expression": "`cpa_platform`"}]),
-            chart("swing-scatter", "ds_campaigns", [field("cpa_rank_platform"), field("value_rank"), field("verdict_value"), field("spend"), field("campaign_id")],
-                  {"version": 3, "widgetType": "scatter",
-                   "encodings": {"x": {"fieldName": "cpa_rank_platform", "scale": {"type": "quantitative"}, "displayName": "Rank on cost per lead (1 = cheapest)"},
-                                 "y": {"fieldName": "value_rank", "scale": {"type": "quantitative"}, "displayName": "Rank on pipeline per unit of spend (1 = most)"},
-                                 "color": {"fieldName": "verdict_value", "scale": {"type": "categorical", "mappings": VERDICT_VALUE_COLORS}, "displayName": "Quartile change"},
-                                 "size": {"fieldName": "spend", "scale": {"type": "quantitative"}, "displayName": "Spend"},
-                                 "extra": [{"fieldName": "campaign_id", "displayName": "Campaign"}]},
-                   "frame": frame("Same campaigns, two rankings", "Red = looks better on lead count than on pipeline per unit of spend.")},
-                  pos(0, 13, 7, 7)),
-            chart("weekly-share", "ds_weekly_share", [field("week"), field("booked_share"), field("maturity")],
-                  {"version": 3, "widgetType": "line",
-                   "encodings": {"x": {"fieldName": "week", "scale": {"type": "temporal"}, "displayName": "Lead week"},
-                                 "y": {"fieldName": "booked_share", "scale": {"type": "quantitative"}, "displayName": "Lead-to-opportunity share", "format": PCT1},
-                                 "color": {"fieldName": "maturity", "scale": {"type": "categorical", "mappings": [
-                                     {"value": "Mature", "color": GREEN}, {"value": "Not yet mature", "color": RED}]}, "displayName": "Window"}},
-                   "frame": frame("Lead-to-opportunity share by lead week",
-                                  f"The newest {cfg['maturity_days']} days look worse because their opportunities have not arrived yet. The model leaves them out.")},
-                  pos(7, 13, 5, 7)),
-            place(next10, pos(0, 20, 6, 6)),
-            place(rebalance, pos(6, 20, 6, 6)),
-            place(brief, pos(0, 26, 12, 10)),
-        ]
-        y = 36
-        if dataset == "demo":
-            layout.append(chart("truth", "ds_truth", [field("world"), field("plan"), field("share_of_attainable_gain"), field("pct_vs_today")],
-                                {"version": 3, "widgetType": "bar", "mark": {"layout": "group"},
-                                 "encodings": {"x": {"fieldName": "world", "scale": {"type": "categorical"}, "displayName": "Hidden curve"},
-                                               "y": {"fieldName": "share_of_attainable_gain", "scale": {"type": "quantitative"},
-                                                     "displayName": "Share of attainable gain", "format": NUM2},
-                                               "color": {"fieldName": "plan", "scale": {"type": "categorical", "mappings": [
-                                                   {"value": "pro_rata", "color": GREY}, {"value": "platform_led", "color": RED},
-                                                   {"value": "booked_led", "color": "#E9C46A"}, {"value": "value_led (shipped, b = 0.5)", "color": GREEN}]},
-                                                         "displayName": "Plan"},
-                                               "label": {"show": True}},
-                                 "frame": frame("Truth scoring: share of attainable gain, by hidden curve",
-                                                "Synthetic data. 1.0 = the best possible plan under the hidden curve. Below 0 = worse than today.")},
-                                pos(0, y, 12, 7)))
-            y += 7
-        layout += [place(campaign_table, pos(0, y, 12, 8)), place(readiness, pos(0, y + 8, 6, 7)), place(unmatched, pos(6, y + 8, 6, 7)),
-                   place(footer, pos(0, y + 15, 12, 2))]
-    else:
-        layout = [
-            text("header", header, pos(0, 0, 12, 3)),
-            counter("kpi-cpa", "Booked CPA today", "cpa_booked", MONEY2, pos(0, 3, 3, 3), "Spend / booked conversions"),
-            counter("kpi-booked-share", "Platform conversions that show up in the books", "booked_share", PCT0, pos(3, 3, 3, 3),
-                    "Booked / platform-reported conversions"),
-            counter("kpi-marginal", "Model price of the next 10%, per booked conversion", "marginal_cpa_next_10pct", MONEY2, pos(6, 3, 3, 3),
-                    "Assumed curve, b = 0.5. Not a measurement."),
-            place(loss_counter, pos(9, 3, 3, 3)),
-            chart("channel-share", "ds_channel", [field("channel"), field("booked_share"), field("cpa_platform"), field("cpa_booked")],
-                  {"version": 3, "widgetType": "bar",
-                   "encodings": {"x": {"fieldName": "booked_share", "scale": {"type": "quantitative"}, "displayName": "Booked share", "format": PCT0},
-                                 "y": {"fieldName": "channel", "scale": {"type": "categorical"}, "displayName": "Channel"},
-                                 "label": {"show": True},
-                                 "extra": [{"fieldName": "cpa_platform", "displayName": "CPA (platform)"}, {"fieldName": "cpa_booked", "displayName": "CPA (booked)"}]},
-                   "frame": frame("Booked share by channel", "Share of platform-reported conversions that appear in the books. From the reconciliation_metrics metric view.")},
-                  pos(0, 6, 6, 6)),
-            chart("weekly", "ds_weekly", [field("week"), field("platform_conversions"), field("booked_conversions")],
-                  {"version": 3, "widgetType": "line",
-                   "encodings": {"x": {"fieldName": "week", "scale": {"type": "temporal"}, "displayName": "Week"},
-                                 "y": {"scale": {"type": "quantitative"}, "fields": [
-                                     {"fieldName": "platform_conversions", "displayName": "Platform-reported"},
-                                     {"fieldName": "booked_conversions", "displayName": "Booked"}]}},
-                   "frame": frame("Platform vs booked conversions by week", "The gap is the reconciliation problem.")},
-                  pos(6, 6, 6, 6)),
-            chart("swing-scatter", "ds_campaigns", [field("cpa_rank_platform"), field("cpa_rank_booked"), field("verdict"), field("spend"), field("campaign_id")],
-                  {"version": 3, "widgetType": "scatter",
-                   "encodings": {"x": {"fieldName": "cpa_rank_platform", "scale": {"type": "quantitative"}, "displayName": "CPA rank on platform numbers (1 = cheapest)"},
-                                 "y": {"fieldName": "cpa_rank_booked", "scale": {"type": "quantitative"}, "displayName": "CPA rank on booked numbers"},
-                                 "color": {"fieldName": "verdict", "scale": {"type": "categorical", "mappings": VERDICT_COLORS}, "displayName": "Quartile change"},
-                                 "size": {"fieldName": "spend", "scale": {"type": "quantitative"}, "displayName": "Spend"},
-                                 "extra": [{"fieldName": "campaign_id", "displayName": "Campaign"}]},
-                   "frame": frame("Same campaigns, two rankings", "Points off the diagonal rank differently depending on whose count you use. Red = looks better in the platform report than in the books.")},
-                  pos(0, 12, 7, 7)),
-            chart("swing-bar", "ds_verdict", [field("verdict"), field("spend"), field("campaigns")],
-                  {"version": 3, "widgetType": "bar",
-                   "encodings": {"x": {"fieldName": "spend", "scale": {"type": "quantitative"}, "displayName": "Spend", "format": MONEY0},
-                                 "y": {"fieldName": "verdict", "scale": {"type": "categorical"}, "displayName": "CPA quartile, platform vs books"},
-                                 "color": {"fieldName": "verdict", "scale": {"type": "categorical", "mappings": VERDICT_COLORS}},
-                                 "label": {"show": True},
-                                 "extra": [{"fieldName": "campaigns", "displayName": "Campaigns"}]},
-                   "frame": frame("Spend that changes CPA quartile", "Reliable campaigns (30+ booked conversions) only.")},
-                  pos(7, 12, 5, 7)),
-            place(next10, pos(0, 19, 6, 6)),
-            place(rebalance, pos(6, 19, 6, 6)),
-            place(brief, pos(0, 25, 12, 10)),
-            place(campaign_table, pos(0, 35, 12, 8)),
-            place(readiness, pos(0, 43, 6, 7)),
-            place(unmatched, pos(6, 43, 6, 7)),
-            place(footer, pos(0, 50, 12, 2)),
-        ]
+    dataset_sql("ds_readiness", "All input checks", readiness_sql)
+    dataset_sql("ds_unmatched", "Unmatched campaigns", unmatched_sql)
+    checks = [
+        text("checks-header", "# Can I trust this build?\n\n"
+             "Stop on any failed check. Investigate warnings. A missing reference leaves a comparison unverified. "
+             "Compare spend and CRM totals with independent reports before approving a test.", pos(0, 0, 12, 3)),
+        table("checks-window", "ds_review_health",
+              [("action", "Input status", None), ("data_through", "Data through", None),
+               ("spend_through", "Mature through", None), ("spend_days", "Spend days", NUM0),
+               ("eligible", "Eligible", NUM0), ("campaigns", "Total", NUM0), ("budget", "Eligible spend", MONEY0)],
+              "Check the dates first", "A later data date allows time for outcomes to arrive.", pos(0, 3, 12, 4)),
+        table("readiness", "ds_readiness", [("check_id", "Check", None), ("status", "Result", None),
+              ("severity", "Severity", None), ("detail", "Finding", None), ("next_step", "Next step", None)],
+              "All 12 checks", "Hard checks block the build. Soft checks flag an issue for review.", pos(0, 7, 12, 10)),
+        table("unmatched", "ds_unmatched", [("side", "Side", None), ("campaign_id", "Campaign", None),
+              ("campaign_name", "Name", None), ("booked_value", "Booked value", MONEY0),
+              ("booked_conversions", "Booked", NUM2), ("spend", "Spend", MONEY0)],
+              "Unmatched campaigns", "Top 10 per side. Verify IDs in Company setup, step 4. No rows means no unmatched campaigns.",
+              pos(0, 17, 12, 7))]
 
-    datasets = [
-        {"name": "ds_campaigns", "displayName": "Campaigns", "queryLines": lines(campaigns_sql)},
-        {"name": "ds_kpi", "displayName": "Headline numbers", "queryLines": lines(kpi_sql)},
-        {"name": "ds_scenarios", "displayName": "Next 10% scenarios", "queryLines": lines(scen_sql)},
-        {"name": "ds_channel", "displayName": "Reconciliation by channel", "queryLines": lines(channel_sql)},
-        {"name": "ds_brief", "displayName": "Decision brief", "queryLines": lines(brief_sql)},
-        {"name": "ds_readiness", "displayName": "Input checks", "queryLines": lines(readiness_sql)},
-        {"name": "ds_unmatched", "displayName": "Unmatched campaigns", "queryLines": lines(unmatched_sql)},
-    ]
-    if value:
-        datasets.append({"name": "ds_weekly_share", "displayName": "Lead-to-opportunity share by week", "queryLines": lines(weekly_share_sql)})
-        if dataset == "demo":
-            datasets.append({"name": "ds_truth", "displayName": "Truth scoring", "queryLines": lines(truth_sql)})
-    else:
-        datasets += [{"name": "ds_verdict", "displayName": "Attribution swing", "queryLines": lines(verdict_sql)},
-                     {"name": "ds_weekly", "displayName": "Reconciliation by week", "queryLines": lines(weekly_sql)}]
+    # The exact statements used by the remaining widgets, including the empty test state.
+    for ds in datasets:
+        if not ds["name"].startswith("ds_review_") and ds["name"] != "ds_moves":
+            add_sql(evidence, ds["name"], ds["displayName"], "".join(ds["queryLines"]))
 
-    loop_layout, loop_datasets = loop_page()
-    review, evidence, review_datasets = review_pages(dataset, primary, notebook_url)
-    datasets += loop_datasets + review_datasets
+    def page(name, title, layout):
+        return dict(name=name, displayName=title, pageType="PAGE_TYPE_CANVAS", layoutVersion="GRID_V1", layout=layout)
+
     return {
         "datasets": datasets,
-        "pages": [{"name": "budget_review", "displayName": "Budget review", "pageType": "PAGE_TYPE_CANVAS", "layoutVersion": "GRID_V1", "layout": review},
-                  {"name": "evidence", "displayName": "SQL evidence", "pageType": "PAGE_TYPE_CANVAS", "layoutVersion": "GRID_V1", "layout": evidence},
-                  {"name": "overview", "displayName": "Attribution & growth", "pageType": "PAGE_TYPE_CANVAS", "layoutVersion": "GRID_V1", "layout": layout},
-                  {"name": "value_loop", "displayName": "Did the move work?", "pageType": "PAGE_TYPE_CANVAS", "layoutVersion": "GRID_V1",
-                   "layout": loop_layout}],
+        "pages": [page("budget_review", "Budget review", review), page("overview", "Channels", channels),
+                  page("campaign_moves", "Campaign moves", moves), page("value_loop", "Test results", results),
+                  page("data_checks", "Data checks", checks), page("evidence", "SQL evidence", evidence)],
         "uiSettings": {"theme": {
             "canvasBackgroundColor": {"light": "#F7F7F5", "dark": "#1A1D21"},
             "widgetBackgroundColor": {"light": "#FFFFFF", "dark": "#22262B"},

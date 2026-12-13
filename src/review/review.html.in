@@ -1050,7 +1050,7 @@
           (sim
             ? "<p>The separate saturation case changes the response on both raises and cuts. It uses the planted Hill curves in sample_truth_curves. Each outcome equals v₀ × (1 + κ) × new spend / (κ × original spend + new spend).</p>"
             : "") +
-          "<p>Before any test, resolve input warnings and check campaign availability. The Start here notebook stages the default ±50% plan only. Staging selects campaigns by count and can change total spend. Check the daily net before accepting. The ±10% and platform cases are comparisons only.</p>";
+          "<p>Before any test, resolve input warnings and check campaign availability. The Company setup notebook stages the default ±50% plan only. Staging selects campaigns by count and can change total spend. Check the daily net before accepting. The ±10% and platform cases are comparisons only.</p>";
         $("#credit").innerHTML =
           data.source === "Criteo · 2017"
             ? 'Criteo AI Lab · Diemert, Meynet, Galland and Lefortier, AdKDD 2017. <a href="https://ailab.criteo.com/criteo-attribution-modeling-bidding-dataset/">Dataset</a> and derived results under <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/">CC BY-NC-SA 4.0</a>. Dates are indexed. Costs use normalized units.'
@@ -1058,6 +1058,7 @@
         document.querySelectorAll("details").forEach((d) => (d.open = false));
         $("#search").value = "";
         $("#direction").value = "all";
+        $("#response").value = 100;
         choose(0);
       }
       function choose(i) {
@@ -1104,7 +1105,6 @@
             outcome(last.net - plans[2].net) +
             ". Check the inputs before testing.";
         $("#signal").innerHTML = "<strong>Before you act</strong> · " + esc(signal);
-        $("#response").value = 100;
         scale = Math.max(p.up, p.loss, 1);
         const top = 95 - (90 * p.up) / scale,
           zero = 95 - (90 * p.loss) / scale,

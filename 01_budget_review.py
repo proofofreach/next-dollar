@@ -2,7 +2,7 @@
 # MAGIC %md
 # MAGIC # Budget review
 # MAGIC Run all after a successful build. This notebook only reads data. It compares three ways to redistribute the same budget.
-# MAGIC For setup, mapping or plan acceptance, open <a href="$./00_start_here">Start here</a>.
+# MAGIC For setup, mapping or plan acceptance, open <a href="$./02_company_setup">Company setup</a>.
 
 # COMMAND ----------
 
@@ -32,7 +32,7 @@ catalog, schema = [dbutils.widgets.get(key).strip() for key in ("catalog", "sche
 namespace = ".".join("`" + x.replace("`", "``") + "`" for x in (catalog, schema))
 spark.sql(f"use {namespace}")
 if not all(spark.catalog.tableExists(t) for t in ("run_settings", "campaign_economics", "readiness_report", "rebalance_plan")):
-    raise ValueError("No completed build in this schema. Check Catalog and Schema or finish step 5 in Start here.")
+    raise ValueError("No completed build in this schema. Check Catalog and Schema or finish step 5 in Company setup.")
 
 installed = (catalog, schema) == (params["catalog"], params["schema"])
 dataset = params.get("dataset") if installed else None

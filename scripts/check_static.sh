@@ -21,16 +21,16 @@ hits=$(grep -nE "(ai_query|ai_similarity|ai_classify|ai_gen|ai_embed|vector_sear
 [[ -z "$hits" ]] && ok "no AI function in the build path" || { bad "AI function in the build path"; echo "$hits"; }
 
 # 3. Persistent tables are never replaced, dropped or truncated.
-hits=$(grep -rnE "(create or replace table|drop table|truncate table)[^;]*\b(campaign_map|readiness_reference|setup_drafts|ai_run_log|plan_ledger|plan_ledger_lines|install_state)\b" src scripts \
+hits=$(grep -rnE --exclude-dir=__pycache__ "(create or replace table|drop table|truncate table)[^;]*\b(campaign_map|readiness_reference|setup_drafts|ai_run_log|plan_ledger|plan_ledger_lines|install_state)\b" src scripts \
          | grep -v "^scripts/check_static.sh:")
 [[ -z "$hits" ]] && ok "persistent tables are create-if-not-exists only" || { bad "persistent table replaced, dropped or truncated"; echo "$hits"; }
 
 # 4. No pipelines: no materialized view and no streaming table anywhere under src. The gate is SQL on the warehouse.
-hits=$(grep -rniE "(materialized view|streaming table)" src)
+hits=$(grep -rniE --exclude-dir=__pycache__ "(materialized view|streaming table)" src)
 [[ -z "$hits" ]] && ok "no materialized view or streaming table under src" || { bad "materialized view or streaming table under src"; echo "$hits"; }
 
 # 5. Reserved premium variables: no file reads them.
-hits=$(grep -rnE "premium_(connectors|app|marketplace)" src scripts resources | grep -v "^scripts/check_static.sh:")
+hits=$(grep -rnE --exclude-dir=__pycache__ "premium_(connectors|app|marketplace)" src scripts resources | grep -v "^scripts/check_static.sh:")
 [[ -z "$hits" ]] && ok "premium_* variables are not read" || { bad "a file reads a premium_* variable"; echo "$hits"; }
 
 # 6. The false claim is gone.
@@ -47,7 +47,7 @@ scan_status=$?
 
 # 7. Wording: booked numbers are never called real or true. Allowed: trap questions, their regression variants and the
 #    instructions about them (scripts/build_genie.py and the generated Genie JSON), the lint names in src/genie_regression.py.
-hits=$(grep -rniE "\b(real|true) (conversions?|cpa|pipeline|numbers?|opportunit|cost)" README.md docs resources scripts src \
+hits=$(grep -rniE --exclude-dir=__pycache__ "\b(real|true) (conversions?|cpa|pipeline|numbers?|opportunit|cost)" README.md docs resources scripts src \
          | grep -vE "^(scripts/build_genie\.py:|resources/genie/|resources/generated/|src/genie_regression\.py:|scripts/check_static\.sh:)")
 [[ -z "$hits" ]] && ok "no 'real/true <number>' wording outside trap questions" || { bad "real/true wording"; echo "$hits"; }
 

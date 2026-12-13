@@ -1,8 +1,8 @@
 """Runs the project's SQL files for one stage on any Spark compute.
 
 Each `{{name}}` placeholder becomes the parameter's value as a SQL string literal, as in a SQL file task. The build job
-runs the same files as SQL file tasks on the warehouse. src/run_sql.py (the job notebook) and 00_start_here.py (the
-Start here notebook) import this module. Do not use dbutils.notebook.run: it hangs on serverless.
+runs the same files as SQL file tasks on the warehouse. src/run_sql.py (the job notebook) and 02_company_setup.py (the
+Company setup notebook) import this module. Do not use dbutils.notebook.run: it hangs on serverless.
 
 Files with the prefix `ai:` call AI Functions. They run only when `enable_ai` is true, their input tables exist and a
 probe call to the endpoint succeeds. Otherwise the runner logs `AI skipped (...)`, writes a row in `ai_run_log` and goes
@@ -24,7 +24,7 @@ DEFAULTS = {
     "channel_list": '["Paid Search","Paid Social","Display","Video","Email","Content Syndication","Review Sites","Webinars","Events","Affiliate","Other"]',
     "setup_source_schema": "", "setup_table_pattern": "%", "sample_defects": "mapping", "alert_pause_status": "PAUSED",
     "genie_min_pass_rate": "0.70",
-    # Plan acceptance (src/loop/15_accept.sql, step 6 of the Start here notebook). Not job parameters.
+    # Plan acceptance (src/loop/15_accept.sql, step 6 of the Company setup notebook). Not job parameters.
     "plan_id": "", "plan_extra_pct": "0", "plan_holdout": "0.5", "plan_effective_from": "", "decided_by": "", "plan_note": "",
     "eval_days": "28",
 }
@@ -55,7 +55,7 @@ def stages(dataset):
         "ai_all": ai_all,
         # the build snapshots for the AI isolation tests, then the AI stage (run by the verify job)
         "verify_ai": ["tests/00_snapshot.sql"] + ai_all,
-        # Start here notebook: the gate alone, the mapping proposals without channel tags or the setup agent, the build.
+        # Company setup notebook: the gate alone, the mapping proposals without channel tags or the setup agent, the build.
         "gate": ["mapping/10_map.sql", "readiness/10_gate.sql"],
         "propose": ["mapping/20_propose_lexical.sql", "ai:mapping/21_propose_ai.sql", "mapping/22_auto_approve.sql"],
         "stage": ["loop/14_stage.sql"],
@@ -284,7 +284,7 @@ class Runner:
         return self.log
 
 
-# --- Start here notebook helpers (00_start_here.py) ---------------------------------------------------------------
+# --- Company setup notebook helpers (02_company_setup.py) ---------------------------------------------------------------
 # Column rules of the input contract (docs/input-contract.md). For each view column: name patterns in order of
 # preference (regular expressions on the lower-case column name) and the allowed type families.
 VIEW_RULES = {
@@ -363,13 +363,13 @@ def view_statement(view, source, columns):
             expr = f"cast({expr} as double) / 1e6" if "micros" in name.lower() else f"cast({expr} as double)"
         sel.append(f"{expr} as {col}")
     distinct = "distinct " if view in ("input_source_campaigns", "input_crm_campaigns") else ""
-    return (f"create or replace view {{target}}.{view}\ncomment 'Input contract view made by the Start here notebook from {source}.'\nas select {distinct}"
+    return (f"create or replace view {{target}}.{view}\ncomment 'Input contract view made by the Company setup notebook from {source}.'\nas select {distinct}"
             + ",\n       ".join(sel) + f"\nfrom {source}"), missing
 
 
 CHOICES_SQL = """
 create or replace table {CS}.mapping_review_choices
-comment 'Choices for step 4 of the Start here notebook: up to three candidates per unmatched CRM campaign (the 300 largest by booked share). Proposals only; nothing here changes a number.'
+comment 'Choices for step 4 of the Company setup notebook: up to three candidates per unmatched CRM campaign (the 300 largest by booked share). Proposals only; nothing here changes a number.'
 as
 with q as (
   select campaign_id as crm_campaign_id, share_of_side, size_rank
@@ -434,16 +434,16 @@ def apply_mapping(spark, CS, approve, not_paid):
             select :crm, :src, :method, :conf, current_user(), current_timestamp(), :note
             where not exists (select 1 from {CS}.campaign_map where crm_campaign_id = :crm and source_campaign_id <=> :src)""",
             args={"crm": crm, "src": src, "method": method or "lexical", "conf": conf,
-                  "note": f"Start here notebook, step 4: {how}"}).collect()[0][0]
+                  "note": f"Company setup notebook, step 4: {how}"}).collect()[0][0]
     for crm in np_ids:
         n_np += spark.sql(f"""insert into {CS}.campaign_map
-            select :crm, cast(null as string), 'not_paid', cast(null as double), current_user(), current_timestamp(), 'Start here notebook, step 4: not paid'
+            select :crm, cast(null as string), 'not_paid', cast(null as double), current_user(), current_timestamp(), 'Company setup notebook, step 4: not paid'
             where not exists (select 1 from {CS}.campaign_map where crm_campaign_id = :crm and source_campaign_id is null)""",
             args={"crm": crm}).collect()[0][0]
     return n_links, n_np, unknown
 
 
-# Defaults of the custom target in databricks.yml, for the Start here notebook outside a bundle deployment.
+# Defaults of the custom target in databricks.yml, for the Company setup notebook outside a bundle deployment.
 CUSTOM_DEFAULTS = {"schema": "next_dollar_custom", "dataset": "custom", "primary_outcome": "auto", "maturity_days": "auto",
                    "platform_label": "platform conversions", "booked_label": "booked conversions", "value_label": "booked value",
                    "currency": "USD", "setup_source_schema": "", "setup_table_pattern": "%"}
@@ -454,7 +454,7 @@ INSTALL_STATE_DDL = """create table if not exists {CS}.install_state (
   url STRING COMMENT 'Link to the object.',
   created_at TIMESTAMP COMMENT 'When the notebook created it.',
   created_by STRING COMMENT 'current_user() of the person who ran the notebook.'
-) comment 'The dashboard and the Genie agent that the Start here notebook created outside a bundle deployment. A later run updates the same objects.'"""
+) comment 'The dashboard and the Genie agent that the Company setup notebook created outside a bundle deployment. A later run updates the same objects.'"""
 
 
 def _scripts():

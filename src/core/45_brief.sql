@@ -152,7 +152,7 @@ lm_rows as (
   union all
   select 7, 3, 'Last move', 'claim_scope', claim_scope, cast(null as double), cast(null as double), cast(null as double) from lm
   union all
-  select 7, 0, 'Last move', 'none', 'No plan accepted yet. Accept one in the Start here notebook.', cast(null as double), cast(null as double), cast(null as double)
+  select 7, 0, 'Last move', 'none', 'No plan accepted yet. Accept one in the Company setup notebook.', cast(null as double), cast(null as double), cast(null as double)
   where not exists (select 1 from lm)
 ),
 rows as (

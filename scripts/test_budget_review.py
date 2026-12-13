@@ -41,6 +41,8 @@ with sync_playwright() as pw:
         page.keyboard.press("ArrowRight")
         assert el("h1").inner_text().startswith("Test")
         el('#options input[value="1"]').check()
+        assert el("#pct").inner_text() == "41%"
+        el("#response").press("End")
         assert el("#result").inner_text() == "+$9.68M"
         assert "−$121.74K" in el("#lead").inner_text()
         el('#options input[value="2"]').check()

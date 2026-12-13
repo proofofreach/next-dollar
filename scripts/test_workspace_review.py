@@ -48,6 +48,8 @@ with sync_playwright() as pw:
             el("#response").press("Home")
             assert "Hold" in el("h1").inner_text()
             el('#options input[value="1"]').check()
+            assert el("#pct").inner_text() == "0%"
+            el("#response").press("End")
             assert el("#pct").inner_text() == "100%"
             el("#example button").click()
             assert el(".detail").first.is_visible()

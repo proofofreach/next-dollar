@@ -52,3 +52,10 @@ def snapshot(query, source, demo=False):
 def render(snapshots):
     payload = json.dumps(snapshots, allow_nan=False, separators=(",", ":")).replace("<", "\\u003c")
     return (HERE / "review.html.in").read_text().replace("__SNAPSHOTS__", payload)
+
+
+def start_preview():
+    """Add a collapsible first decision to the checked-in report. The workspace build runs separately."""
+    report = (HERE.parents[1] / "docs/budget-review.html").read_text()
+    intro = (HERE / "start.html.in").read_text()
+    return report.replace("<body>", "<body>" + intro, 1).replace("</main>", "</main></div>", 1)

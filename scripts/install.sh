@@ -121,7 +121,7 @@ if [[ "$TARGET" == custom ]]; then
   done
   if (( ${#missing[@]} )); then
     echo "Setup required. No build started. Missing or inaccessible in $CATALOG.$SCHEMA: ${missing[*]}"
-    echo "Start here: $BASE/#workspace$ROOT/00_start_here"
+    echo "Company setup: $BASE/#workspace$ROOT/02_company_setup"
     echo "Connect your tables in step 2. Check readiness and approve links in steps 3 and 4."
     echo "Run scripts/install.sh custom again to build and finish the dashboard and Genie setup."
     exit 2
@@ -191,7 +191,7 @@ fi
 echo "=== done in ${SECONDS}s ==="
 jq -r '"Budget review dashboard: \(.resources.dashboards.next_dollar_dashboard.url // "-")"' <<<"$SUM"
 echo "Interactive stress test (Run all): $REVIEW_URL"
-echo "Start here: $BASE/#workspace$ROOT/00_start_here"
+echo "Company setup: $BASE/#workspace$ROOT/02_company_setup"
 jq -r '"Genie agent: \(.resources.genie_spaces.next_dollar_genie.url // "-")"' <<<"$SUM"
 jq -r '.resources.jobs | to_entries[] | "Job \(.key): \(.value.url)"' <<<"$SUM"
 echo "Full test suite (optional): databricks bundle run next_dollar_verify -t $TARGET"

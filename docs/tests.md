@@ -162,3 +162,11 @@ python3 scripts/test_workspace_review.py <demo-task-run-id> <criteo-task-run-id>
 The test exports the completed notebook outputs with the CLI. It renders the returned HTML in embedded Chrome frames at 1380 and 390 pixels. It checks the eligible counts, break-even values, negative response, smaller plan, campaign details and SQL link. Screenshots and a JSON result go to `data/workspace-review/`. This checks the notebook output separately from the Databricks dashboard layout.
 
 The first AI/BI page uses five read-only datasets. Use **SQL evidence** to reproduce the results. The shared query needs one ending at a time. Each comparison should return three plans, the response chart should have 21 points per plan, and the input status should match the review notebook. The synthetic saturation column only applies to the value demo.
+
+## Start Here and the six dashboard pages
+
+Run `python3 scripts/test_start_preview.py` for the embedded first decision. It tests the saved example offline in Chrome at four widths and writes screenshots and a JSON report to `data/start-here-check/`.
+
+For a live check, sync the project to an isolated workspace folder, then run `python3 scripts/test_start_here.py /Workspace/Users/<user>/<folder>`. This runs two serverless notebook tasks, checks that the dashboard is reused and published, and runs its dataset queries on the warehouse. It saves `data/start-here-check/results.json`. The first run creates the [sample resources](no-cli.md#remove-the-sample) and leaves them for inspection. The check uses compute and can incur costs.
+
+`scripts/test_first_run.sh` exercises the separate company setup path with synthetic source tables in a scratch workspace.

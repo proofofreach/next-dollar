@@ -1,0 +1,49 @@
+<style>
+  #first {display:grid;grid-template-columns:1fr 1fr;align-items:center;gap:5%;padding:28px 0}
+  #first h2 {font-size:clamp(26px,3vw,39px);line-height:1.12;letter-spacing:-.035em;text-wrap:balance}
+  #first .topic {font-weight:650;text-transform:uppercase;color:var(--teal);letter-spacing:.07em;font-size:13px;margin-bottom:12px}
+  #first .copy {color:var(--body);margin:14px 0 18px;font-size:16px;max-width:52ch}
+  #try {background:var(--teal);color:white;border:0;padding:12px 18px;font-size:15px}
+  #try:hover {background:var(--ink)}
+  #first .pair {padding:clamp(14px,2vw,26px);background:var(--ground);border-top:3px solid var(--ink)}
+  #first .row {font-size:14px;margin:7px 0 3px;gap:2px}
+  #first .measure {font-size:16px;font-weight:600}
+  #first .strip {height:8px;background:var(--rule)}
+  #first .strip i {display:block;height:100%;background:var(--sub)}
+  #first .strip i.lower {background:var(--teal)}
+  #first .muted {margin-top:14px;font-size:13px}
+  #first .measure:not(:first-child) {margin-top:18px}
+  @media(max-width:780px){#first{grid-template-columns:1fr;gap:20px;padding:16px 0}}
+</style>
+<div class="wrap" id="first">
+  <div>
+    <p class="topic">Synthetic B2B sample · 80 campaigns</p>
+    <h2>Would you buy the cheapest leads?</h2>
+    <p class="copy">Content Syndication brings in the cheapest leads. But each sales-accepted opportunity costs <b>2.2 times</b> as much as Paid Search.</p>
+    <button id="try" aria-controls="sample" aria-expanded="false">Open sample review ↓</button>
+    <p class="muted">On the ±50% plan, move the slider from 41% to 40%. See when holding the budget wins.</p>
+  </div>
+  <div class="pair">
+    <p class="measure">Cost per lead</p>
+    <div class="row">Content Syndication <b>$58.52</b></div>
+    <div class="strip"><i class="lower" style="width:31.82%"></i></div>
+    <div class="row">Paid Search <b>$183.92</b></div>
+    <div class="strip"><i></i></div>
+    <p class="measure">Cost per sales-accepted opportunity</p>
+    <div class="row">Content Syndication <b>$2,955.19</b></div>
+    <div class="strip"><i></i></div>
+    <div class="row">Paid Search <b>$1,337.69</b></div>
+    <div class="strip"><i class="lower" style="width:45.27%"></i></div>
+    <p class="muted">Saved example · 135 spend days through Aug 13, 2026 · USD</p>
+  </div>
+</div>
+<script>
+  document.getElementById("try").onclick = function () {
+    const sample = document.getElementById("sample");
+    sample.hidden = !sample.hidden;
+    this.setAttribute("aria-expanded", String(!sample.hidden));
+    this.textContent = sample.hidden ? "Open sample review ↓" : "Close sample review ↑";
+    if (!sample.hidden) sample.focus();
+  };
+</script>
+<div id="sample" tabindex="-1" hidden>

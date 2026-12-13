@@ -1,5 +1,5 @@
 -- Accept a plan: insert one row into plan_ledger and one row per campaign into plan_ledger_lines. Run by step 6 of the
--- Start here notebook (and by scripts/test_loop.sh). It reads the current build: plan_budget and run_settings.
+-- Company setup notebook (and by scripts/test_loop.sh). It reads the current build: plan_budget and run_settings.
 -- Parameters: plan_id (a new UUID from the caller), plan_extra_pct (0 = rebalance), plan_holdout (0.5 = stage half as a
 -- test, 0 = no holdout), plan_effective_from (empty = the day after as_of_date), decided_by, plan_note, eval_days.
 -- The lines come from plan_stage (src/loop/14_stage.sql, run first), the same function the notebook shows before you accept.

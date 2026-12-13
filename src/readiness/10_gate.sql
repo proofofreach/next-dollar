@@ -169,14 +169,14 @@ SELECT r.*,
          WHEN 'inputs_not_empty' THEN 'Fix the view or table that is empty. Check its filters and dates.'
          WHEN 'no_null_keys' THEN 'Fill or drop the rows with no campaign_id or date in your view.'
          WHEN 'no_negative_values' THEN 'Find refunds or corrections stored as negative rows. Net them per day, or drop them.'
-         WHEN 'booked_match_rate' THEN 'Map the large campaigns in unmatched_campaigns (side booked_no_spend) in step 4 of the Start here notebook, or mark them not paid.'
+         WHEN 'booked_match_rate' THEN 'Map the large campaigns in unmatched_campaigns (side booked_no_spend) in step 4 of the Company setup notebook, or mark them not paid.'
          WHEN 'date_coverage' THEN 'Find the missing days in input_spend. A connector gap or a date filter is the usual cause.'
          WHEN 'time_window' THEN 'Load more history, or lower maturity_days if your booked outcomes arrive sooner.'
          WHEN 'crm_tieout' THEN 'Compare your booked view with the CRM report. Look for a filter, a stage rule or a date rule that differs.'
          WHEN 'spend_without_bookings' THEN 'Read unmatched_campaigns (side spend_no_booked). Map the campaigns whose booked outcomes sit under another ID.'
          WHEN 'immature_cohorts' THEN 'Raise maturity_days, or set it to auto, so that plans leave out the days whose booked outcomes are not complete.'
          WHEN 'paused_campaigns' THEN 'Check in the ad platform whether these campaigns ended. If they will not run again, leave them out of input_spend.'
-         WHEN 'unmatched_queue' THEN 'Tick the mapping proposals in step 4 of the Start here notebook, or mark the campaigns not paid.'
+         WHEN 'unmatched_queue' THEN 'Tick the mapping proposals in step 4 of the Company setup notebook, or mark the campaigns not paid.'
          WHEN 'auto_approved_mappings' THEN 'Review the campaign_map rows approved by auto:, or clear map_auto_approve_threshold.'
        END END AS next_step
 FROM (
