@@ -37,7 +37,7 @@ D = {"catalog": "workspace", "schema": "next_dollar", "dataset": "criteo", "prim
      "llm_endpoint": "databricks-meta-llama-3-3-70b-instruct", "embedding_endpoint": "databricks-gte-large-en",
      "enable_vector_search": "false", "vector_search_endpoint": "next-dollar-vs",
      "channel_list": "[\"Paid Search\",\"Paid Social\",\"Display\",\"Video\",\"Email\",\"Content Syndication\",\"Review Sites\",\"Webinars\",\"Events\",\"Affiliate\",\"Other\"]",
-     "setup_source_schema": "", "setup_table_pattern": "%", "sample_defects": "mapping", "alert_pause_status": "PAUSED",
+     "setup_source_schema": "", "setup_table_pattern": "%", "setup_inputs_only": "no", "sample_defects": "mapping", "alert_pause_status": "PAUSED",
      "genie_min_pass_rate": "0.70", "plan_id": "", "plan_extra_pct": "0", "plan_holdout": "0.5", "plan_effective_from": "",
      "decided_by": "", "plan_note": "", "eval_days": "28"}
 P = {k: os.environ.get("DBSQL_" + k.upper(), v) for k, v in D.items()}

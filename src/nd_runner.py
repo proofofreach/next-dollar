@@ -148,8 +148,8 @@ class Runner:
         return f"""create table if not exists {self.CS}.ai_run_log (
   run_at TIMESTAMP COMMENT 'When the stage ran or was skipped.',
   stage STRING COMMENT 'SQL file of the AI stage, without the ai: prefix.',
-  status STRING COMMENT 'ok or skipped.',
-  reason STRING COMMENT 'Why the stage was skipped; NULL when it ran.',
+  status STRING COMMENT 'ok, skipped or failed.',
+  reason STRING COMMENT 'Why the stage was skipped or failed. NULL on success.',
   model STRING COMMENT 'ai_similarity, ai_classify v2.1, or the llm_endpoint value.',
   rows_written BIGINT COMMENT 'Rows in the stage output table; NULL when skipped.'
 ) comment 'One row per AI stage run or skip. Audit trail; nothing reads it to change a number.'"""
@@ -212,10 +212,11 @@ class Runner:
         return out
 
     # --- Run ----------------------------------------------------------------------------------------------------
-    def run_file(self, f):
+    def run_file(self, f, *, inputs_only=False):
         """Runs every statement of one file. Returns the rows of the last statement that returned rows."""
         last = []
-        for stmt in statements(os.path.join(self.src, f), self.P):
+        params = dict(self.P, setup_inputs_only="yes" if inputs_only else "no")
+        for stmt in statements(os.path.join(self.src, f), params):
             first = next(l for l in stmt.splitlines() if l.strip())
             t0 = time.time()
             out = self.sql(stmt)
@@ -262,9 +263,14 @@ class Runner:
                     continue
             self.run_file(f)
             if f == "setup/10_draft_views.sql" and self.newest_run_invalid():
-                # The model sometimes loops until max_tokens and returns cut-off JSON. Retry once; both runs stay in the append-only table.
-                self.say("    setup agent: the model output was not valid JSON; retrying once")
-                self.run_file(f)
+                # A looping optional join can truncate all three input drafts.
+                # Omit that field on the one permitted retry and preserve both attempts.
+                self.say("    setup agent: invalid JSON, retrying once with only the three inputs")
+                self.run_file(f, inputs_only=True)
+                if self.newest_run_invalid():
+                    reason = "Invalid setup JSON after the input-only retry. Review setup_drafts."
+                    self.log_ai(f, "failed", reason, self.ai_files[f][0], 4)
+                    raise RuntimeError(reason)
             if is_ai:
                 CS = self.CS
                 n = (self.sql(f"select count(*) from {CS}.setup_drafts where run_id = (select max_by(run_id, generated_at) from {CS}.setup_drafts)").collect()[0][0]

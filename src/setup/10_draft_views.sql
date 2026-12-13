@@ -61,17 +61,22 @@ select uuid() as run_id, {{setup_source_schema}} as source_schema, p.digest, {{l
                        'Booked conversions are what the company''s own records credit to a campaign, dated by the day of the lead or click that produced them. ',
                        'Keep the CRM''s own campaign ID in campaign_id of the booked view; do not try to translate it. ',
                        'An ad platform stats table that has both a cost column and a conversions column feeds both input_spend and input_platform_conversions. ',
-                       'For campaign_map_sql, write one SELECT that returns crm_campaign_id, source_campaign_id for pairs that a shared key in the listed tables links, such as a UTM campaign column. If no key links them, return an empty string. ',
+                       'Draft all three input views first. Never invent a join key, match missing keys, or use OR to infer a campaign match. ',
+                       case when {{setup_inputs_only}} = 'yes' then 'Only return the three input SELECTs and short notes. Do not draft any joins between CRM and ad campaigns. '
+                            else 'For campaign_map_sql return an empty string unless BOTH the CRM and ad campaign tables have a shared key. If they do, return crm_campaign_id and source_campaign_id using one INNER JOIN on that key. '
+                       end,
                        'Alias every output column with AS to its contract name. Keep every statement short and plain: one SELECT with joins if needed, no UNION, no subquery in WHERE, at most 800 characters. ',
                        'If a target cannot be built from the listed tables, return an empty string for it and say why in notes. ',
-                       'In notes, list each assumption you made and each column you were unsure about, in plain short sentences. Do not describe any number as real or true.',
+                       'In notes, briefly state assumptions and missing columns in at most 300 characters. Do not describe any number as real or true.',
                        '\n\nTables:\n', p.digest,
                        '\n\nContract:\n',
                        'input_spend(campaign_id STRING, channel STRING, date DATE, spend DOUBLE): campaign x day. Media cost in one currency. channel is free text.\n',
                        'input_platform_conversions(campaign_id STRING, date DATE, conversions DOUBLE, value DOUBLE): campaign x day. What the ad platform reports. value may be NULL.\n',
                        'input_booked_conversions(campaign_id STRING, date DATE, conversions DOUBLE, value DOUBLE): campaign x day. What the company''s own records (CRM) credit to the campaign, with the CRM campaign ID. value is the money value, in the same currency as spend (pipeline value in B2B).\n',
                        'campaign_id must match between input_spend and input_platform_conversions. In input_booked_conversions, use the campaign ID the CRM carries. Missing days count as zero.'),
-                responseFormat => '{"type":"json_schema","json_schema":{"name":"drafts","schema":{"type":"object","properties":{"input_spend_sql":{"type":"string"},"input_platform_conversions_sql":{"type":"string"},"input_booked_conversions_sql":{"type":"string"},"campaign_map_sql":{"type":"string"},"notes":{"type":"string"}}},"strict":true}}',
+                responseFormat => case when {{setup_inputs_only}} = 'yes'
+                  then '{"type":"json_schema","json_schema":{"name":"drafts","schema":{"type":"object","properties":{"input_spend_sql":{"type":"string"},"input_platform_conversions_sql":{"type":"string"},"input_booked_conversions_sql":{"type":"string"},"notes":{"type":"string"}},"required":["input_spend_sql","input_platform_conversions_sql","input_booked_conversions_sql","notes"],"additionalProperties":false},"strict":true}}'
+                  else '{"type":"json_schema","json_schema":{"name":"drafts","schema":{"type":"object","properties":{"input_spend_sql":{"type":"string"},"input_platform_conversions_sql":{"type":"string"},"input_booked_conversions_sql":{"type":"string"},"campaign_map_sql":{"type":"string"},"notes":{"type":"string"}},"required":["input_spend_sql","input_platform_conversions_sql","input_booked_conversions_sql","campaign_map_sql","notes"],"additionalProperties":false},"strict":true}}' end,
                 modelParameters => named_struct('max_tokens', 1500, 'temperature', 0.0),
                 failOnError => false) as response
 from p;
@@ -79,9 +84,12 @@ from p;
 -- Four drafts per run. A trailing semicolon is trimmed; any other semicolon stays and validation rejects the draft.
 insert into setup_drafts
 select uuid(), r.run_id, t.target_object,
-       regexp_replace(trim(coalesce(get_json_object(r.response.result, concat('$.', t.json_key)), '')), '[;\\s]+$', ''),
+       case when {{setup_inputs_only}} = 'yes' and t.target_object = 'campaign_map' then ''
+            else regexp_replace(trim(coalesce(get_json_object(r.response.result, concat('$.', t.json_key)), '')), '[;\\s]+$', '') end,
        case when try_parse_json(r.response.result) is null
             then 'The model output is not valid JSON (it may be cut off at max_tokens), so no draft was kept. The raw output is in setup_agent_raw. Run the setup job again.'
+            when {{setup_inputs_only}} = 'yes' and t.target_object = 'campaign_map'
+            then 'Mapping deferred on retry. Review campaign links separately.'
             else get_json_object(r.response.result, '$.notes') end,
        r.source_schema, r.digest, r.model, r.generated_at, 'not_checked', cast(null as string), cast(null as string), cast(null as timestamp)
 from setup_agent_raw r
