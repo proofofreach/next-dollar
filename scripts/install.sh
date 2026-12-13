@@ -89,6 +89,29 @@ fi
 rm -f deploy.err
 SUM=$(databricks bundle summary -t "$TARGET" "${EXTRA[@]+"${EXTRA[@]}"}" -o json)
 
+# An empty custom schema needs the notebook before the first build. Keep CLI errors distinct
+# from an absent input, and never claim a successful build on this path.
+ROOT=$(jq -er '.workspace.file_path' <<<"$SUM" | sed 's#^/Workspace##')
+BASE=$(jq -er '.resources.jobs.next_dollar_build.url' <<<"$SUM" | sed -E 's#(https://[^/]+)/.*#\1#')
+if [[ "$TARGET" == custom ]]; then
+  missing=()
+  for input in input_spend input_platform_conversions input_booked_conversions; do
+    state=$(databricks tables exists "$CATALOG.$SCHEMA.$input" -o json) || die "cannot inspect $input. Check catalog and schema access."
+    case "$(jq -r '.table_exists' <<<"$state")" in
+      true) ;;
+      false) missing+=("$input") ;;
+      *) die "could not determine whether $input exists." ;;
+    esac
+  done
+  if (( ${#missing[@]} )); then
+    echo "Setup required. No build started. Missing or inaccessible in $CATALOG.$SCHEMA: ${missing[*]}"
+    echo "Start here: $BASE/#workspace$ROOT/00_start_here"
+    echo "Connect your tables in step 2. Check readiness and approve links in steps 3 and 4."
+    echo "Run scripts/install.sh custom again to build and finish the dashboard and Genie setup."
+    exit 2
+  fi
+fi
+
 # --- Build. -----------------------------------------------------------------------------------------------------
 echo "=== build ($TARGET) at ${SECONDS}s: load inputs, campaign map, readiness gate, model, planner, brief, smoke test ==="
 JOB=$(jq -r '.resources.jobs.next_dollar_build.id' <<<"$SUM")
@@ -106,8 +129,10 @@ OK=1; [[ "$(jq -r '.state.result_state' <<<"$RJ")" == SUCCESS ]] || OK=0
 
 # Input checks that did not pass, with the next step for each (readiness_report), the counts by status and the resolved
 # settings, in one query (each query costs a round trip).
+CHECKS="(select * except (status), case when status = 'pass' and value is null and check_id in ('crm_tieout', 'immature_cohorts')
+          then 'not checked' else status end as status from readiness_report)"
 CHECK_SQL="select 1 as k, concat(upper(status), ' ', check_id, ': ', detail, coalesce(concat(' Next step: ', next_step), '')) as line
-           from readiness_report where status <> 'pass'"
+           from $CHECKS where status <> 'pass'"
 if [[ $OK == 0 ]]; then
   cat build.log >&2
   echo "Build failed. Failed tasks: $(jq -r '[.tasks[] | select(.state.result_state == "FAILED") | .task_key] | join(", ")' <<<"$RJ")" >&2
@@ -118,11 +143,20 @@ if [[ $OK == 0 ]]; then
 fi
 cat build.log
 OUT=$(scripts/dbsql "select line from (
-  select 0 as k, concat('COUNTS ', (select concat_ws(', ', collect_list(concat(n, ' ', status))) from (select status, count(*) n from readiness_report group by all order by status))) as line
+  select 0 as k, concat('COUNTS ', (select concat_ws(', ', collect_list(concat(n, ' ', status))) from (select status, count(*) n from $CHECKS group by all order by status))) as line
   union all $CHECK_SQL
   union all select 2, concat('RES ', primary_outcome, '/', maturity_days) from run_settings) order by k, line" 2>/dev/null | tail -n +2 || true)
 echo "=== input checks: $(grep '^COUNTS ' <<<"$OUT" | sed 's/^COUNTS //') ==="
 grep -vE '^(COUNTS|RES) ' <<<"$OUT" || true
+
+# A notebook ID is available after the first file sync. Refresh the generated link only when it changes.
+REVIEW_ID=$(databricks workspace get-status "$ROOT/01_budget_review" -o json | jq -er '.object_id')
+REVIEW_URL="$BASE/editor/notebooks/$REVIEW_ID"
+REVIEW_URL_FILE="$(dirname "$OVR")/review-url"
+if [[ ! -f "$REVIEW_URL_FILE" || "$(cat "$REVIEW_URL_FILE")" != "$REVIEW_URL" ]]; then
+  echo "$REVIEW_URL" > "$REVIEW_URL_FILE"
+  GENIE_LATER=1
+fi
 
 # When "auto" resolved another primary outcome or maturity_days than the deployed layout, regenerate and deploy again.
 RES=$(grep '^RES ' <<<"$OUT" | sed 's/^RES //')
@@ -138,10 +172,10 @@ if [[ $GENIE_LATER == 1 ]]; then
 fi
 
 # --- Next steps. --------------------------------------------------------------------------------------------------
-ROOT=$(jq -r '.workspace.file_path' <<<"$SUM" | sed 's#^/Workspace##')
-BASE=$(jq -r '.resources.jobs.next_dollar_build.url' <<<"$SUM" | sed -E 's#(https://[^/]+)/.*#\1#')
 echo "=== done in ${SECONDS}s ==="
+jq -r '"Budget review dashboard: \(.resources.dashboards.next_dollar_dashboard.url // "-")"' <<<"$SUM"
+echo "Interactive stress test (Run all): $REVIEW_URL"
 echo "Start here: $BASE/#workspace$ROOT/00_start_here"
-jq -r '"Dashboard: \(.resources.dashboards.next_dollar_dashboard.url // "-")", "Genie agent: \(.resources.genie_spaces.next_dollar_genie.url // "-")"' <<<"$SUM"
+jq -r '"Genie agent: \(.resources.genie_spaces.next_dollar_genie.url // "-")"' <<<"$SUM"
 jq -r '.resources.jobs | to_entries[] | "Job \(.key): \(.value.url)"' <<<"$SUM"
 echo "Full test suite (optional): databricks bundle run next_dollar_verify -t $TARGET"

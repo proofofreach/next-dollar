@@ -1,0 +1,1334 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Next Dollar · Budget review</title>
+    <style>
+      :root {
+        --ink: #142f38;
+        --body: #354e55;
+        --sub: #51676d;
+        --rule: #d5dfde;
+        --strong: #72888c;
+        --paper: #fff;
+        --ground: #f3f6f5;
+        --teal: #006955;
+        --raise: #00816c;
+        --cut: #b44232;
+        --tint: #e4f4ef;
+        --amber: #804c0a;
+        --focus: #135bbc;
+        --gap: clamp(16px, 3vw, 40px);
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        color: var(--ink);
+        background: var(--paper);
+        font:
+          15px/1.5 "Helvetica Neue",
+          Helvetica,
+          Arial,
+          sans-serif;
+        font-variant-numeric: tabular-nums;
+        overflow-wrap: anywhere;
+      }
+      .skip {
+        position: absolute;
+        top: -100px;
+        background: white;
+        padding: 12px;
+        z-index: 1;
+      }
+      .skip:focus {
+        top: 8px;
+        left: 12px;
+      }
+      section,
+      details {
+        scroll-margin-top: 16px;
+      }
+      #zero {
+        position: absolute;
+        left: -6px;
+        transform: translateY(-50%);
+        background: var(--ground);
+        font-size: 12px;
+        padding: 0 4px;
+        color: var(--sub);
+      }
+      #axis {
+        padding-inline: 2px;
+        font-size: 12px;
+        color: var(--sub);
+        margin-bottom: -10px;
+      }
+      #plot {
+        margin-bottom: 6px;
+      }
+      #scope,
+      #note,
+      #opposite {
+        max-width: 110ch;
+      }
+      #options input {
+        min-height: 18px;
+      }
+      ::selection {
+        background: #b6e7da;
+        color: var(--ink);
+      }
+      a {
+        color: var(--teal);
+        text-underline-offset: 3px;
+      }
+      a:hover {
+        text-decoration-thickness: 2px;
+      }
+      .wrap {
+        width: min(1152px, 100% - 2 * var(--gap));
+        margin: auto;
+      }
+      header {
+        background: var(--ink);
+        color: white;
+      }
+      header .wrap,
+      .row,
+      .actions,
+      .brand {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        flex-wrap: wrap;
+      }
+      header .wrap {
+        min-height: 72px;
+        padding: 10px 0;
+      }
+      .brand {
+        font-size: 20px;
+        letter-spacing: -0.035em;
+        font-weight: 650;
+        gap: 10px;
+      }
+      .brand span {
+        color: #c1d5d7;
+        font-weight: 400;
+        font-size: 15px;
+        letter-spacing: 0;
+        border-left: 1px solid #719197;
+        padding-left: 14px;
+        margin-left: 4px;
+      }
+      button,
+      input,
+      select,
+      summary {
+        font: inherit;
+        color: inherit;
+        cursor: pointer;
+        min-height: 44px;
+      }
+      button,
+      select,
+      input[type="search"] {
+        border: 1px solid var(--strong);
+        border-radius: 6px;
+        background: white;
+        padding: 8px 14px;
+        max-width: 100%;
+        font-size: 14px;
+      }
+      button {
+        font-weight: 550;
+      }
+      button:hover,
+      select:hover,
+      summary:hover {
+        background: var(--ground);
+      }
+      button:active {
+        background: var(--tint);
+      }
+      button:disabled {
+        cursor: default;
+        opacity: 0.6;
+      }
+      :focus-visible {
+        outline: 3px solid var(--focus);
+        outline-offset: 3px;
+      }
+      header select {
+        background: #214550;
+        color: white;
+        border-color: #89a9ae;
+        font-weight: 500;
+      }
+      header select:hover {
+        background: #335762;
+      }
+      header :focus-visible {
+        outline-color: #8be0d2;
+      }
+      .meta {
+        min-height: 62px;
+        color: var(--sub);
+        font-size: 14px;
+        border-bottom: 1px solid var(--rule);
+        padding: 8px 0;
+      }
+      .meta a {
+        font-weight: 550;
+        display: inline-flex;
+        align-items: center;
+        min-height: 44px;
+      }
+      .meta .warn {
+        color: var(--amber);
+      }
+      h1,
+      h2,
+      h3,
+      p {
+        margin: 0;
+      }
+      h1 {
+        font-size: clamp(32px, 3.3vw, 46px);
+        font-weight: 550;
+        letter-spacing: -0.038em;
+        line-height: 1.09;
+        text-wrap: balance;
+      }
+      h2 {
+        font-size: 22px;
+        font-weight: 600;
+        letter-spacing: -0.025em;
+        line-height: 1.25;
+      }
+      h3 {
+        font-size: 16px;
+        letter-spacing: -0.01em;
+      }
+      p {
+        color: var(--body);
+        max-width: 72ch;
+      }
+      small,
+      .muted,
+      footer {
+        font-size: 13px;
+        color: var(--sub);
+      }
+      .decision {
+        display: grid;
+        grid-template-columns: 1fr 1.08fr;
+        gap: 4.5%;
+        align-items: center;
+        padding: 32px 0;
+      }
+      #lead {
+        font-size: 17px;
+        line-height: 1.52;
+        margin: 16px 0 20px;
+      }
+      #signal {
+        padding: 15px 0 0;
+        border-top: 1px solid var(--rule);
+        font-size: 15px;
+      }
+      #signal strong {
+        color: var(--ink);
+      }
+      .stress {
+        background: var(--ground);
+        padding: 20px 24px 16px;
+        border-radius: 12px;
+      }
+      .stress h2 {
+        font-size: 18px;
+      }
+      #result {
+        font-size: 22px;
+        letter-spacing: -0.02em;
+        font-weight: 600;
+      }
+      .pos {
+        color: var(--teal);
+      }
+      .neg {
+        color: var(--cut);
+      }
+      #plot {
+        position: relative;
+        height: 122px;
+        margin: 14px 10px 2px;
+      }
+      #plot svg {
+        height: 100%;
+        width: 100%;
+        overflow: visible;
+      }
+      #marker {
+        position: absolute;
+        transform: translate(-50%, -50%);
+        height: 15px;
+        width: 15px;
+        border: 3px solid white;
+        background: var(--ink);
+        border-radius: 50%;
+        box-shadow: 0 0 0 1px var(--ink);
+      }
+      #threshold {
+        position: absolute;
+        top: 0;
+        bottom: 0;
+        border-left: 1px dashed var(--sub);
+      }
+      #threshold span {
+        position: absolute;
+        top: 0;
+        left: 6px;
+        font-size: 12px;
+        background: var(--ground);
+        color: var(--body);
+        white-space: nowrap;
+        padding: 1px 3px;
+      }
+      input[type="range"] {
+        width: 100%;
+        margin: 0;
+        display: block;
+        accent-color: var(--teal);
+        padding: 0;
+      }
+      .stress label {
+        font-weight: 550;
+        font-size: 14px;
+      }
+      .stress output {
+        font-weight: 650;
+        color: var(--teal);
+      }
+      #math {
+        font-size: 13px;
+        margin-top: 6px;
+        color: var(--sub);
+      }
+      section:not(.decision),
+      footer {
+        border-top: 1px solid var(--rule);
+        padding: 26px 0;
+      }
+      section > .muted {
+        margin-top: 6px;
+      }
+      table {
+        border-collapse: collapse;
+        width: 100%;
+        text-align: right;
+        font-size: 14px;
+      }
+      th,
+      td {
+        padding: 12px 14px;
+        border-bottom: 1px solid var(--rule);
+      }
+      th {
+        color: var(--sub);
+        font-size: 13px;
+        font-weight: 500;
+        vertical-align: bottom;
+      }
+      th:first-child,
+      td:first-child {
+        text-align: left;
+      }
+      #options {
+        margin: 10px 0;
+      }
+      #options td {
+        padding-block: 0;
+      }
+      #options label {
+        min-height: 52px;
+        display: flex;
+        gap: 12px;
+        align-items: center;
+        cursor: pointer;
+        font-weight: 550;
+      }
+      input[type="radio"] {
+        accent-color: var(--teal);
+        height: 18px;
+        width: 18px;
+        margin: 0;
+        flex: none;
+      }
+      #options tr:has(:checked) {
+        background: var(--tint);
+      }
+      #options tbody tr {
+        cursor: pointer;
+      }
+      tbody tr:hover {
+        background: var(--ground);
+      }
+      #campaigns {
+        margin-top: 4px;
+      }
+      #campaigns td {
+        padding: 4px 14px;
+      }
+      #campaigns td:first-child {
+        width: 26%;
+      }
+      #campaigns button {
+        display: flex;
+        gap: 10px;
+        align-items: center;
+        text-align: left;
+        background: none;
+        border: 0;
+        padding: 6px 0;
+        width: 100%;
+        font-weight: 600;
+        color: var(--teal);
+      }
+      #campaigns button:hover {
+        text-decoration: underline;
+      }
+      #campaigns button small {
+        display: block;
+        font-weight: 400;
+      }
+      .chev {
+        flex: none;
+        width: 8px;
+        height: 8px;
+        border: solid currentColor;
+        border-width: 0 1.6px 1.6px 0;
+        transform: rotate(-45deg);
+        margin-right: 5px;
+      }
+      [aria-expanded="true"] .chev {
+        transform: rotate(45deg);
+      }
+      .bar {
+        display: flex;
+        justify-content: flex-end;
+        align-items: center;
+        gap: 16px;
+      }
+      .bar b {
+        min-width: 80px;
+        font-weight: 550;
+      }
+      .track {
+        position: relative;
+        width: clamp(85px, 14vw, 180px);
+        height: 14px;
+        border-radius: 2px;
+      }
+      .track:before {
+        content: "";
+        position: absolute;
+        top: -4px;
+        bottom: -4px;
+        left: 50%;
+        width: 1px;
+        background: var(--strong);
+      }
+      .track i {
+        height: 100%;
+        display: block;
+        position: absolute;
+        background: var(--raise);
+        left: 50%;
+        border-radius: 0 2px 2px 0;
+      }
+      .neg i {
+        background: var(--cut);
+        left: auto;
+        right: 50%;
+        border-radius: 2px 0 0 2px;
+      }
+      #campaigns tr.detail td {
+        padding: 16px 30px;
+        background: var(--ground);
+        text-align: left;
+      }
+      .detail p {
+        max-width: 95ch;
+      }
+      .detail p + p {
+        margin-top: 6px;
+      }
+      #example {
+        display: flex;
+        align-items: center;
+        gap: 16px;
+        margin-top: 12px;
+        background: var(--ground);
+        padding: 12px 16px;
+        border-radius: 8px;
+        justify-content: space-between;
+        flex-wrap: wrap;
+      }
+      #example p {
+        flex: 1 1 440px;
+        max-width: 95ch;
+        font-size: 14px;
+      }
+      #filters {
+        margin-top: 16px;
+        justify-content: flex-start;
+        gap: 8px;
+      }
+      #count {
+        margin-left: auto;
+      }
+      #more {
+        margin-top: 16px;
+      }
+      #empty {
+        padding: 16px 0;
+      }
+      [hidden] {
+        display: none !important;
+      }
+      details {
+        border-top: 1px solid var(--rule);
+      }
+      summary {
+        padding: 14px 0;
+        font-weight: 550;
+      }
+      details p,
+      details li {
+        margin: 6px 0 14px;
+      }
+      details p {
+        max-width: 90ch;
+      }
+      #checks {
+        margin-top: 16px;
+      }
+      pre {
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+        font:
+          13px/1.6 ui-monospace,
+          monospace;
+        background: var(--ground);
+        padding: 16px;
+      }
+      footer {
+        margin-bottom: 20px;
+      }
+      footer p + p {
+        margin-top: 10px;
+      }
+      @media (max-width: 850px) {
+        .decision {
+          grid-template-columns: 1fr;
+          gap: 20px;
+          padding: 24px 0;
+        }
+        #lead {
+          margin: 12px 0;
+        }
+        .track {
+          display: none;
+        }
+        #count {
+          margin-left: 0;
+        }
+        th,
+        td,
+        #campaigns td {
+          padding-inline: 8px;
+        }
+      }
+      @media (max-width: 660px) {
+        header .wrap {
+          gap: 6px;
+          padding: 12px 0;
+        }
+        .brand {
+          font-size: 18px;
+        }
+        .meta {
+          gap: 0 12px;
+          padding-top: 14px;
+          font-size: 13px;
+        }
+        .stress {
+          padding: 16px;
+        }
+        .stress .row {
+          gap: 4px;
+        }
+        #plot {
+          height: 96px;
+        }
+        #threshold span {
+          font-size: 11px;
+        }
+        section:not(.decision) {
+          padding: 20px 0;
+        }
+        thead {
+          position: absolute;
+          clip-path: inset(100%);
+          width: 1px;
+          height: 1px;
+          overflow: hidden;
+        }
+        tbody,
+        tr,
+        td {
+          display: block;
+        }
+        tbody tr {
+          padding: 10px 4px;
+          border-bottom: 1px solid var(--rule);
+        }
+        td,
+        #campaigns td,
+        #options td {
+          padding: 3px 8px;
+          border: 0;
+        }
+        td[data-label] {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 10px;
+        }
+        td[data-label]:before {
+          content: attr(data-label);
+          font-size: 13px;
+          color: var(--sub);
+          text-align: left;
+        }
+        #campaigns td:first-child {
+          width: 100%;
+        }
+        #campaigns button small {
+          display: inline;
+          margin-left: 6px;
+        }
+        #campaigns tr.detail td {
+          padding: 10px;
+        }
+        .track {
+          display: block;
+          width: 16vw;
+        }
+        .bar {
+          gap: 4px;
+        }
+        #filters > * {
+          flex: 1 0 100%;
+          width: 100%;
+        }
+        #options label {
+          min-height: 44px;
+        }
+      }
+      @media print {
+        header {
+          background: white;
+          color: var(--ink);
+        }
+        button,
+        #filters,
+        input,
+        select,
+        .meta a,
+        #more,
+        .chev {
+          display: none;
+        }
+        section,
+        tr,
+        .stress {
+          break-inside: avoid;
+        }
+        .decision {
+          display: block;
+        }
+        .stress {
+          margin-top: 20px;
+        }
+        * {
+          print-color-adjust: exact;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to budget decision</a>
+    <header>
+      <div class="wrap">
+        <div class="brand">
+          <svg aria-hidden="true" width="30" height="30" viewBox="0 0 30 30">
+            <path fill="#83ded0" d="M1 23h8V12H1zm10 0h8V6h-8z" />
+            <path fill="#fff" d="M21 23h8V2h-8z" /></svg
+          >Next Dollar<span>Budget review</span>
+        </div>
+        <div class="actions" id="source"></div>
+      </div>
+    </header>
+    <main class="wrap" id="main">
+      <noscript>Enable JavaScript to compare the plans. This report works offline.</noscript>
+      <div class="row meta">
+        <span id="period"></span>
+        <div class="actions">
+          <a class="warn" id="warning" href="#checks"></a><a href="#sql" id="proof">View SQL</a>
+        </div>
+      </div>
+      <section class="decision">
+        <div aria-live="polite">
+          <h1 id="title"></h1>
+          <p id="lead"></p>
+          <p id="signal"></p>
+        </div>
+        <div class="stress">
+          <div class="row">
+            <h2>What if raises fall short?</h2>
+            <span id="result" aria-live="polite"></span>
+          </div>
+          <p id="metric" class="muted"></p>
+          <div id="plot" aria-hidden="true">
+            <svg viewBox="0 0 100 100" preserveAspectRatio="none"></svg>
+            <div id="threshold"><span></span></div>
+            <span id="zero">0</span>
+            <div id="marker"></div>
+          </div>
+          <div class="row" id="axis" aria-hidden="true"><span>0%</span><span>100%</span></div>
+          <input
+            type="range"
+            id="response"
+            name="response"
+            aria-describedby="math"
+            min="0"
+            max="100"
+            step="1"
+            value="100"
+          />
+          <div class="row">
+            <label for="response">Share of projected gains realized</label
+            ><output for="response" id="pct"></output>
+          </div>
+          <p id="math"></p>
+        </div>
+      </section>
+      <section>
+        <h2>Compare the same budget</h2>
+        <p class="muted" id="scope"></p>
+        <table id="options" aria-label="Choose a plan to review">
+          <thead>
+            <tr>
+              <th>Plan</th>
+              <th>Spend shifted</th>
+              <th>Base model (100%)</th>
+              <th id="simTitle">Saturated winners</th>
+              <th>Break-even</th>
+            </tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+        <p class="muted" id="note"></p>
+      </section>
+      <section>
+        <h2>Campaign moves</h2>
+        <p class="muted" id="opposite"></p>
+        <div id="example" hidden>
+          <p></p>
+          <button type="button">Inspect campaign</button>
+        </div>
+        <div class="actions" id="filters">
+          <input
+            type="search"
+            id="search"
+            name="search"
+            placeholder="Find campaign or channel…"
+            aria-label="Find campaign or channel"
+            autocomplete="off"
+          />
+          <select id="direction" name="direction" aria-label="Filter campaign moves">
+            <option value="all">Eligible campaigns</option>
+            <option value="up">Raises</option>
+            <option value="down">Cuts</option>
+            <option value="flip">Opposite calls</option>
+            <option value="out">Excluded</option>
+          </select>
+          <button id="reset" hidden>Clear filters</button>
+          <span class="muted" role="status" id="count"></span>
+        </div>
+        <table id="campaigns" aria-label="Campaign changes, largest first">
+          <thead>
+            <tr>
+              <th>Campaign</th>
+              <th>Current spend</th>
+              <th>Proposed spend</th>
+              <th>Spend change</th>
+              <th>Base model (100%)</th>
+            </tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+        <p id="empty" hidden>No campaigns match. Clear the filters to see the full plan.</p>
+        <button id="more">Show more</button>
+      </section>
+      <section id="evidence">
+        <h2>Check the evidence</h2>
+        <details id="checks">
+          <summary></summary>
+          <div></div>
+        </details>
+        <details id="method">
+          <summary>Assumptions and calculation</summary>
+          <div></div>
+        </details>
+        <details id="sql">
+          <summary>Databricks SQL</summary>
+          <p>
+            Run in the installed schema. Each query only reads data. The first result contains the rows behind this
+            review.
+          </p>
+          <pre></pre>
+        </details>
+      </section>
+      <footer>
+        <p id="credit"></p>
+        <p>
+          Independent project. Booked outcomes reflect advertiser attribution. These scenarios cannot establish
+          incremental impact. No spend changes here.
+        </p>
+      </footer>
+    </main>
+    <script id="data" type="application/json">
+      __SNAPSHOTS__
+    </script>
+    <script>
+      "use strict";
+      const datasets = JSON.parse(document.querySelector("#data").textContent);
+      const $ = (s) => document.querySelector(s);
+      const put = (s, t) => ($(s).textContent = t);
+      const esc = (s) =>
+        String(s).replace(
+          /[&<>"']/g,
+          (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c],
+        );
+      const sum = (a, f) => a.reduce((v, x) => v + f(x), 0);
+      const num = (n, d = 0) => n.toLocaleString("en-US", { maximumFractionDigits: d });
+      const signed = (n) => (n > 0 ? "+" : n < 0 ? "−" : "");
+      const tone = (n) => (n < 0 ? "neg" : n > 0 ? "pos" : "");
+      const percent = (n) => num(n * 100, 1) + "%";
+      const date = (s) =>
+        new Date(s + "T00:00:00Z").toLocaleDateString("en-US", {
+          month: "short",
+          day: "numeric",
+          year: "numeric",
+          timeZone: "UTC",
+        });
+      let data, settings, value, unit, rows, sim, plans, selected, limit, scale;
+      function amount(n, money = true, short = true, sign = false) {
+        const a = Math.abs(n),
+          div = short ? (a >= 1e9 ? 1e9 : a >= 1e6 ? 1e6 : a >= 1e3 ? 1e3 : 1) : 1;
+        const iso = settings.currency.toUpperCase();
+        return (
+          (sign ? signed(n) : n < 0 ? "−" : "") +
+          (money && iso === "USD" ? "$" : "") +
+          num(a / div, div > 1 || money ? 2 : 1) +
+          { 1: "", 1000: "K", 1000000: "M", 1000000000: "B" }[div] +
+          (money && !["USD", "NONE"].includes(iso) ? " " + iso : "")
+        );
+      }
+      const outcome = (n) => amount(n, value, true, true);
+      const diff = (r, i) => Math.round((r.plans[i].after - r.spend) * 100) / 100;
+      const flip = (r) => r.eligible && diff(r, 0) * diff(r, 2) < 0;
+      const td = (name, content, cls = "") =>
+        '<td data-label="' + name + '" class="' + cls + '">' + content + "</td>";
+      function load(index) {
+        data = datasets[index];
+        settings = data.settings;
+        value = settings.primary_outcome === "value";
+        unit = value ? settings.value_label : settings.booked_label;
+        rows = data.rows.filter((r) => r.eligible);
+        sim = rows[0].plans[0].hidden !== undefined;
+        const budget = sum(rows, (r) => r.spend),
+          base = sum(rows, (r) => (value ? r.value : r.booked));
+        const names = ["Rebalance · ±50%", "Smaller moves · ±10%", "Platform count · ±50%"];
+        plans = names.map((name, i) => {
+          const up = sum(rows, (r) => Math.max(0, r.plans[i].change)),
+            loss = -sum(rows, (r) => Math.min(0, r.plans[i].change));
+          return {
+            name,
+            up,
+            loss,
+            net: up - loss,
+            needed: up > 0 ? loss / up : Infinity,
+            moved: sum(rows, (r) => Math.max(0, -diff(r, i))),
+            hidden: sum(rows, (r) => r.plans[i].hidden || 0),
+          };
+        });
+        const checks = data.checks.slice().sort((a, b) => b.status.localeCompare(a.status));
+        const warn = checks.filter((c) => c.status === "warn").length;
+        put(
+          "#period",
+          settings.period_days +
+            " spend days through " +
+            date(settings.mature_through) +
+            " · " +
+            rows.length +
+            " of " +
+            data.rows.length +
+            " campaigns eligible",
+        );
+        const skip = checks.filter((c) => c.status === "not checked").length;
+        put(
+          "#warning",
+          (warn ? warn + " input warning" + (warn === 1 ? "" : "s") : "Input checks") +
+            (checks.some((c) => c.check_id === "crm_tieout" && c.status === "not checked")
+              ? " · CRM total unverified"
+              : skip
+                ? " · Some checks unavailable"
+                : ""),
+        );
+
+        put(
+          "#checks summary",
+          checks.length -
+            warn -
+            skip +
+            " passed · " +
+            warn +
+            " warning" +
+            (warn === 1 ? "" : "s") +
+            " · " +
+            skip +
+            " not checked",
+        );
+        $("#checks div").innerHTML =
+          (skip
+            ? "<p>“Not checked” means the build can proceed, but no measurement was available. The SQL shows the build gate and review status separately.</p>"
+            : "") +
+          checks
+            .map(
+              (c) =>
+                "<p><strong>" +
+                esc(c.status.toUpperCase() + " · " + c.check_id.replaceAll("_", " ")) +
+                "</strong><br>" +
+                esc(c.detail) +
+                " " +
+                esc(c.next_step || "") +
+                "</p>",
+            )
+            .join("");
+        put(
+          "#scope",
+          amount(budget, true, false) +
+            (settings.currency === "none" ? " cost units" : "") +
+            " in eligible spend. Changes in " +
+            unit +
+            " are relative to holding spend. Plans can differ by rounding.",
+        );
+        $("#simTitle").hidden = !sim;
+        $("#options tbody").innerHTML = plans
+          .map(
+            (p, i) =>
+              '<tr><td><label><input type="radio" name="plan" value="' +
+              i +
+              '">' +
+              p.name +
+              "</label></td>" +
+              td("Spend shifted", amount(p.moved)) +
+              td("Base model (100%)", outcome(p.net), tone(p.net)) +
+              (sim ? td("Saturated winners", outcome(p.hidden), tone(p.hidden)) : "") +
+              td("Break-even", p.needed > 1 ? "Out of reach" : percent(p.needed)) +
+              "</tr>",
+          )
+          .join("");
+        $("#options tbody")
+          .querySelectorAll("tr")
+          .forEach((tr) => {
+            tr.onclick = (e) => {
+              if (!e.target.closest("label")) tr.querySelector("input").click();
+            };
+          });
+        put(
+          "#note",
+          "The table uses 100% of projected gains. The first two plans optimize " +
+            unit +
+            ". The third optimizes " +
+            settings.platform_label +
+            ". " +
+            (sim
+              ? "“Saturated winners” scores the same moves on synthetic curves where efficient campaigns have little room to grow."
+              : "Break-even is the share of gains from raises needed to offset losses from cuts."),
+        );
+        put(
+          "#opposite",
+          rows.filter(flip).length +
+            " campaigns switch between a raise and a cut when you use the platform count instead of " +
+            unit +
+            " at ±50%. Select a campaign to inspect the numbers." +
+            (settings.currency === "none" ? " Spend is in normalized cost units." : ""),
+        );
+        // Largest disagreement in budget among campaigns whose direction reverses.
+        const reversal = rows
+          .filter(flip)
+          .sort((a, b) => Math.abs(diff(b, 0) - diff(b, 2)) - Math.abs(diff(a, 0) - diff(a, 2)))[0];
+        $("#example").hidden = !reversal;
+        if (reversal) {
+          const move = (i) =>
+            (diff(reversal, i) > 0 ? "raise" : "cut") + " spend by " + amount(Math.abs(diff(reversal, i)));
+          put(
+            "#example p",
+            "Largest reversal · For " +
+              reversal.id +
+              ", the platform plan would " +
+              move(2) +
+              ". Optimizing for " +
+              unit +
+              " would " +
+              move(0) +
+              ".",
+          );
+          put("#example button", "Inspect " + reversal.id);
+          $("#example button").onclick = () => {
+            $("#direction").value = "flip";
+            $("#search").value = reversal.id;
+            list();
+            const button = $("#campaigns button");
+            button.click();
+            button.focus();
+            button.scrollIntoView({ block: "center" });
+          };
+        }
+
+        put("#sql pre", data.sql);
+        $("#method div").innerHTML =
+          "<p>" +
+          esc(
+            data.source +
+              " · Data through " +
+              date(settings.as_of_date) +
+              ". Maturity lag of " +
+              settings.maturity_days +
+              " days. Last eligible spend date " +
+              date(settings.mature_through) +
+              ".",
+          ) +
+          "</p>" +
+          "<p>" +
+          esc(
+            "Baseline for eligible campaigns is " +
+              amount(base, value, false) +
+              " " +
+              unit +
+              ". The plan excludes " +
+              amount(
+                sum(
+                  data.rows.filter((r) => !r.eligible),
+                  (r) => r.spend,
+                ),
+              ) +
+              " of spend. Eligibility requires positive spend and at least 30 booked conversions.",
+          ) +
+          "</p>" +
+          "<p>Each plan ranks campaigns by the chosen outcome per unit of spend. It assumes the same response curve for every campaign. Projected outcome equals current outcome × √(proposed spend / current spend). The planner rounds each campaign before summing. Caps limit changes from current spend. Spend shifted counts cuts once.</p>" +
+          "<p>The slider scales only the projected gains on raises. Losses on cuts stay fixed. Break-even equals total losses divided by total gains. This is a sensitivity check, not a probability or confidence interval. A flat response on raises can turn a projected gain into a loss.</p>" +
+          (sim
+            ? "<p>The separate saturation case changes the response on both raises and cuts. It uses the planted Hill curves in sample_truth_curves. Each outcome equals v₀ × (1 + κ) × new spend / (κ × original spend + new spend).</p>"
+            : "") +
+          "<p>Before any test, resolve input warnings and check campaign availability. The Start here notebook stages the default ±50% plan only. Staging selects campaigns by count and can change total spend. Check the daily net before accepting. The ±10% and platform cases are comparisons only.</p>";
+        $("#credit").innerHTML =
+          data.source === "Criteo · 2017"
+            ? 'Criteo AI Lab · Diemert, Meynet, Galland and Lefortier, AdKDD 2017. <a href="https://ailab.criteo.com/criteo-attribution-modeling-bidding-dataset/">Dataset</a> and derived results under <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/">CC BY-NC-SA 4.0</a>. Dates are indexed. Costs use normalized units.'
+            : "";
+        document.querySelectorAll("details").forEach((d) => (d.open = false));
+        $("#search").value = "";
+        $("#direction").value = "all";
+        choose(0);
+      }
+      function choose(i) {
+        selected = i;
+        put("#metric", plans[i].name + " · Change in " + unit + " vs. holding spend");
+        const p = plans[i],
+          last = plans[0],
+          tight = plans[1];
+        $('#options input[value="' + i + '"]').checked = true;
+        const paused = rows.filter((r) => r.paused && diff(r, i) > 0).length;
+        p.headline = paused
+          ? "Check paused campaigns first"
+          : i === 2 && last.net > p.net
+            ? "Review the platform trade-off"
+            : "Test before shifting " + amount(p.moved) + (settings.currency === "none" ? " cost units" : "");
+        p.context = sim
+          ? "If top campaigns are saturated, the same moves yield " + outcome(p.hidden) + " in the synthetic test."
+          : "The model assumes all campaigns respond alike. The data cannot tell us which ones are saturated.";
+        let signal;
+        if (paused)
+          signal =
+            paused + " proposed raises have no spend in the last 14 spend-window days. Verify they can run.";
+        else if (i === 2)
+          signal =
+            "Planning on " +
+            unit +
+            " instead changes the modeled result by " +
+            outcome(last.net - p.net) +
+            " at the same ±50% cap.";
+        else if (sim && tight.hidden < 0 && last.hidden < tight.hidden)
+          signal =
+            "A 10% cap reduces the simulated loss from " +
+            amount(-last.hidden) +
+            " to " +
+            amount(-tight.hidden) +
+            ". Verify CRM links before testing.";
+        else
+          signal =
+            "At ±50%, planning on " +
+            unit +
+            " instead of " +
+            settings.platform_label +
+            " changes the modeled result by " +
+            outcome(last.net - plans[2].net) +
+            ". Check the inputs before testing.";
+        $("#signal").innerHTML = "<strong>Before you act</strong> · " + esc(signal);
+        $("#response").value = 100;
+        scale = Math.max(p.up, p.loss, 1);
+        const top = 95 - (90 * p.up) / scale,
+          zero = 95 - (90 * p.loss) / scale,
+          split = Math.min(100, p.needed * 100);
+        const y = 95 - ((95 - top) * split) / 100;
+        const line = (x1, y1, x2, y2, col) =>
+          '<line x1="' +
+          x1 +
+          '" y1="' +
+          y1 +
+          '" x2="' +
+          x2 +
+          '" y2="' +
+          y2 +
+          '" stroke="' +
+          col +
+          '" stroke-width="2.5" vector-effect="non-scaling-stroke"/>';
+        $("#plot svg").innerHTML =
+          '<polygon points="0,95 0,' +
+          zero +
+          " " +
+          split +
+          "," +
+          zero +
+          " " +
+          split +
+          "," +
+          y +
+          '" fill="#f5ddd7"/>' +
+          '<polygon points="' +
+          split +
+          "," +
+          zero +
+          " 100," +
+          zero +
+          " 100," +
+          top +
+          '" fill="#c4e8de"/>' +
+          '<line y1="' +
+          zero +
+          '" y2="' +
+          zero +
+          '" x2="100" stroke="#718489" vector-effect="non-scaling-stroke"/>' +
+          line(0, 95, split, y, "var(--cut)") +
+          line(split, y, 100, top, "var(--raise)");
+        $("#zero").style.top = zero + "%";
+        $("#threshold").hidden = p.needed > 1;
+        $("#threshold").style.left = split + "%";
+        $("#threshold span").style.left = split > 50 ? "auto" : "6px";
+        $("#threshold span").style.right = split > 50 ? "6px" : "auto";
+        put("#threshold span", "Break-even " + percent(p.needed));
+        update();
+        list();
+      }
+      function update() {
+        const p = plans[selected],
+          fraction = Number($("#response").value) / 100,
+          net = p.up * fraction - p.loss;
+        put("#title", net <= 0 ? "Hold the current budget" : p.headline);
+        put(
+          "#lead",
+          (fraction === 1
+            ? "The model projects "
+            : "At " + percent(fraction) + " of projected gains, the model gives ") +
+            outcome(net) +
+            " in " +
+            unit +
+            " versus holding spend. " +
+            p.context,
+        );
+        $("#response").setAttribute("aria-valuetext", percent(fraction) + " of projected gains");
+        put("#pct", percent(fraction));
+        put("#result", outcome(net));
+        $("#result").className = tone(net);
+        $("#marker").style.left = fraction * 100 + "%";
+        $("#marker").style.top = 95 - (90 * p.up * fraction) / scale + "%";
+        put(
+          "#math",
+          amount(p.up * fraction, value) +
+            " from raises − " +
+            amount(p.loss, value) +
+            " lost on cuts. " +
+            (p.needed > 1 ? "Even the full gain cannot cover cuts." : "Losses stay fixed."),
+        );
+      }
+      function list(n = 10) {
+        limit = n;
+        const q = $("#search").value.toLowerCase().trim(),
+          f = $("#direction").value,
+          i = selected;
+        const matches = data.rows.filter(
+          (r) =>
+            (r.id + " " + r.channel).toLowerCase().includes(q) &&
+            (f === "out"
+              ? !r.eligible
+              : r.eligible &&
+                (f === "all" ||
+                  (f === "up" && diff(r, i) > 0) ||
+                  (f === "down" && diff(r, i) < 0) ||
+                  (f === "flip" && flip(r)))),
+        );
+        const size = (r) => (r.eligible ? Math.abs(diff(r, i)) : r.spend);
+        matches.sort((a, b) => size(b) - size(a) || a.id.localeCompare(b.id));
+        const max = Math.max(1, size(matches[0] || { spend: 1 }));
+        $("#campaigns tbody").innerHTML = matches
+          .slice(0, n)
+          .map((r, j) => {
+            const p = r.plans?.[i],
+              d = p ? diff(r, i) : 0;
+            const efficiency =
+              r.spend > 0
+                ? value
+                  ? amount(r.value / r.spend, false, false) + " value per spend unit"
+                  : amount(r.spend / r.booked, true, false) + " per booked conversion"
+                : "";
+            const economics = p
+              ? efficiency +
+                (r.platform > 0
+                  ? " · " + amount(r.spend / r.platform, true, false) + " per platform conversion"
+                  : " · No platform conversions")
+              : "";
+            const delta =
+              '<span class="bar"><span class="track"><i style="width:' +
+              (50 * Math.abs(d)) / max +
+              '%"></i></span><b>' +
+              amount(d, true, true, true) +
+              "</b></span>";
+            const explanation = p
+              ? "At the 50% limit, the primary plan proposes " +
+                amount(diff(r, 0), true, false, true) +
+                " and the platform plan proposes " +
+                amount(diff(r, 2), true, false, true) +
+                ". " +
+                (p.cap === "inside"
+                  ? "The selected move is inside its limits."
+                  : "The selected move hits the " + (p.cap === "at_max" ? "upper" : "lower") + " limit.")
+              : "Excluded. A campaign needs positive spend and at least 30 booked conversions.";
+            return (
+              '<tr><td><button aria-expanded="false" aria-controls="row' +
+              j +
+              '"><span class="chev"></span><span>' +
+              esc(r.id) +
+              "<small>" +
+              esc(r.channel) +
+              (r.paused ? " · Check activity" : "") +
+              "</small></span></button></td>" +
+              td("Current spend", amount(r.spend, true, false)) +
+              td("Proposed spend", p ? amount(p.after, true, false) : "Excluded") +
+              td("Spend change", p ? delta : "—", tone(d)) +
+              td("Base model (100%)", p ? outcome(p.change) : "—", p ? tone(p.change) : "") +
+              "</tr>" +
+              '<tr class="detail" id="row' +
+              j +
+              '" hidden><td colspan="5"><p>' +
+              esc(
+                num(r.platform, 1) +
+                  " " +
+                  settings.platform_label +
+                  " · " +
+                  num(r.booked, 1) +
+                  " " +
+                  settings.booked_label +
+                  (value ? " · " + amount(r.value, true, false) + " " + unit : "") +
+                  " · Last spend " +
+                  (r.last_spend ? date(r.last_spend) : "unknown"),
+              ) +
+              "</p>" +
+              (economics ? "<p>" + esc(economics) + "</p>" : "") +
+              "<p>" +
+              esc(explanation) +
+              "</p></td></tr>"
+            );
+          })
+          .join("");
+        put("#count", "Showing " + Math.min(matches.length, n) + " of " + matches.length);
+        $("#empty").hidden = matches.length !== 0;
+        $("#more").hidden = matches.length <= n;
+        $("#reset").hidden = !q && f === "all";
+      }
+      $("#campaigns").onclick = (e) => {
+        const button = e.target.closest("button");
+        if (!button) return;
+        const row = document.getElementById(button.getAttribute("aria-controls"));
+        row.hidden = !row.hidden;
+        button.setAttribute("aria-expanded", String(!row.hidden));
+      };
+      $("#response").oninput = update;
+      $("#options").onchange = (e) => {
+        choose(Number(e.target.value));
+        if ($(".decision").getBoundingClientRect().top < 0 && e.target.matches(":not(:focus-visible)"))
+          $(".decision").scrollIntoView({ block: "start" });
+      };
+      $("#search").oninput = $("#direction").onchange = () => list();
+      $("#reset").onclick = () => {
+        $("#search").value = "";
+        $("#direction").value = "all";
+        list();
+        $("#search").focus();
+      };
+      $("#more").onclick = () => {
+        const before = limit;
+        list(limit + 25);
+        $("#campaigns tbody").querySelectorAll("button")[before]?.focus();
+      };
+      // In a notebook, a fragment link in srcdoc can navigate away from this output.
+      document.querySelectorAll('a[href^="#"]').forEach((link) => {
+        link.onclick = (event) => {
+          event.preventDefault();
+          const target = $(link.hash);
+          if (target.tagName === "DETAILS") target.open = true;
+          const focus = target.querySelector(":scope > summary") || target;
+          if (focus === target) focus.tabIndex = -1;
+          focus.focus({ preventScroll: true });
+          target.scrollIntoView({ block: "start" });
+        };
+      });
+      if (datasets.length > 1) {
+        $("#source").innerHTML =
+          '<select aria-label="Dataset">' +
+          datasets.map((d, i) => '<option value="' + i + '">' + esc(d.source) + "</option>").join("") +
+          "</select>";
+        $("#source select").onchange = (e) => load(Number(e.target.value));
+      } else put("#source", datasets[0].source);
+      load(0);
+    </script>
+  </body>
+</html>

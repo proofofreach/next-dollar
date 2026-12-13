@@ -8,3 +8,9 @@ __pycache__/
 .space_id
 build.log
 resources/generated/
+# Workspace diagnostics and one-off exports may contain customer data.
+deploy.err
+.env
+.env.*
+!.env.example
+/budget-review.html

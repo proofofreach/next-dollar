@@ -2,6 +2,8 @@
 # MAGIC %md
 # MAGIC # Start here
 # MAGIC
+# MAGIC **Already built?** Open the <a href="$./01_budget_review">read-only budget review</a> to compare plans and check the downside.
+# MAGIC
 # MAGIC This notebook takes you from your own tables to a budget plan. Work through the steps in order. Set the widgets at the top for each step.
 # MAGIC
 # MAGIC - Every cell is safe to run again.
@@ -179,7 +181,8 @@ def inputs_ready():
 
 
 def show_report():
-    display(spark.sql(f"""select status, check_id as check, detail, next_step as `next step` from {CS}.readiness_report
+    display(spark.sql(f"""select case when status = 'pass' and value is null and check_id in ('crm_tieout', 'immature_cohorts')
+                                 then 'not checked' else status end as status, check_id as check, detail, next_step as `next step` from {CS}.readiness_report
                           order by case status when 'fail' then 0 when 'warn' then 1 else 2 end, check_id"""))
 
 
@@ -288,7 +291,7 @@ else:
 
 # MAGIC %md
 # MAGIC ## 6 Accept a plan
-# MAGIC Accept the plan you will apply, so later builds can read whether the move worked ([value-loop.md](docs/value-loop.md)). Set **6 Budget change** (0 = move money between campaigns at the same total). With **stage half as a test**, the campaigns the plan moves are split at random into two halves: `move_now` (apply now) and `hold` (keep their spend; they are the comparison). About half of the money moves. The cell shows the staged plan first. Then set **6 Accept the plan** to `yes`. The plan is stored with your user name and the time. Apply `plan_to_execute`.
+# MAGIC Accept the plan you will apply, so later builds can read whether the move worked ([value-loop.md](docs/value-loop.md)). Set **6 Budget change** (0 = move money between campaigns at the same total). With **stage half as a test**, the campaigns the plan moves are split at random into two halves: `move_now` (apply now) and `hold` (keep their spend; they are the comparison). The split balances campaign counts. Spend can rise or fall, even for a rebalance. Check the daily net change before accepting. The cell shows the staged plan first. Then set **6 Accept the plan** to `yes`. The plan is stored with your user name and the time. Use the rows shown for this plan ID.
 
 # COMMAND ----------
 
@@ -311,17 +314,33 @@ else:
                                 round(sum(spend_per_day0 * target_scale), 2) as spend_per_day_new,
                                 round(sum(predicted_b05) - sum(booked0), 1) as predicted_change_booked_b05
                          from nd_staged group by all order by arm, direction"""))
-    t = spark.sql("""select sum(abs(spend_per_day0 * target_scale - spend_per_day0)) as staged,
-                            sum(abs(planned_spend_after - spend_before) / (spend_before / spend_per_day0)) as full_plan from nd_staged""").collect()[0]
-    print(f"Money moved per day: {t.staged:,.2f} staged now, of {t.full_plan:,.2f} in the full plan.")
+    # Use the rounded daily amounts the buyer will see in plan_to_execute.
+    t = spark.sql("""with changes as (
+                        select round(spend_per_day0 * target_scale, 2) - round(spend_per_day0, 2) as delta,
+                               round(spend_per_day0 * planned_spend_after / spend_before, 2) - round(spend_per_day0, 2) as full_delta
+                        from nd_staged)
+                     select sum(greatest(delta, 0)) as added, sum(greatest(-delta, 0)) as removed,
+                            sum(delta) as net, sum(full_delta) as full_net from changes""").first()
+    if t.net is None:
+        raise ValueError("No campaigns to stage. Check the build and the 30-conversion threshold.")
+    print(f"Per day, raises add {t.added:,.2f} and cuts release {t.removed:,.2f}. "
+          f"Reallocated {min(t.added, t.removed):,.2f}. Net change {t.net:+,.2f} (full plan {t.full_net:+,.2f}).")
+    if round(t.net - t.full_net, 2) != 0:
+        print("This stage changes the total differently from the full plan. Check your spending limit before accepting.")
     if dbutils.widgets.get("accept_plan") == "yes":
         p = dict(params(), plan_id=plan_id, plan_extra_pct=str(extra), plan_holdout=str(holdout), plan_effective_from=eff,
                  decided_by=dbutils.widgets.get("decided_by").strip())
         nd_runner.Runner(spark, p).run_stage("accept")
-        r = spark.sql(f"select plan_id, accepted_by, effective_from, read_after from {CS}.plan_ledger where plan_id = :p", args={"p": plan_id}).collect()[0]
+        r = spark.sql(f"select plan_id, accepted_by, effective_from, read_after, status from {CS}.plan_ledger where plan_id = :p", args={"p": plan_id}).collect()[0]
+        if r.status != "accepted":
+            raise ValueError("This plan was cancelled. Check the ledger before choosing a new effective date.")
         print(f"Plan {r.plan_id} accepted by {r.accepted_by}. Apply it from {r.effective_from}. The booked read is possible from data date {r.read_after}.")
         SUMMARY.update(plan_id=plan_id)
-        display(spark.sql(f"select * from {CS}.plan_to_execute"))
+        display(spark.sql(f"""select campaign_id, channel, arm, direction, round(spend_per_day0, 2) as current_spend_per_day,
+                                    round(spend_per_day0 * target_scale, 2) as new_spend_per_day, round(target_scale, 4) as scale,
+                                    effective_from, plan_id
+                             from {CS}.plan_ledger_lines join {CS}.plan_ledger using (plan_id)
+                             where plan_id = :p and status = 'accepted' order by arm, campaign_id""", args={"p": plan_id}))
     else:
         print("Nothing accepted. Set '6 Accept the plan' to yes to accept this plan.")
 

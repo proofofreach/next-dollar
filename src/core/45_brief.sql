@@ -136,7 +136,7 @@ lm_rows as (
   select 7 as o1, 0 as o2, 'Last move' as section, 'plan' as label,
          concat('The plan of ', cast(to_date(accepted_at) as string), ', accepted by ', accepted_by,
                 coalesce(concat(' (decided by ', decided_by, ')'), ''), ', predicted ',
-                case when predicted_change >= 0 then '+' else '' end, format_number(predicted_change, 0), ' ', bl, ' for the half that moved (range ',
+                case when predicted_change >= 0 then '+' else '' end, format_number(predicted_change, 0), ' ', bl, ' for the campaigns that moved (range ',
                 format_number(predicted_low, 0), ' to ', format_number(predicted_high, 0), ' at b = 0.3 to 0.7).') as text,
          predicted_change as value, predicted_low as low, predicted_high as high
   from lm
@@ -222,8 +222,8 @@ rows as (
     -- Test before moving
     filter(array(
       named_struct('o1', 6, 'o2', 0, 'section', 'Test before moving', 'label', 'test_group',
-                   'text', concat('Test group: ', names, '. Raise them to the planned spend (+', concat(case when extra_per_day < 0 then '-' else '' end, cur_pre, format_number(abs(extra_per_day), 0), cur_suf),
-                                  ' a day in total). Hold every other campaign at current spend.'),
+                   'text', concat('Separate test idea: ', names, '. Raising only these campaigns adds ', concat(case when extra_per_day < 0 then '-' else '' end, cur_pre, format_number(abs(extra_per_day), 0), cur_suf),
+                                  ' a day. Check the extra budget first. This differs from the staged plan.'),
                    'value', cast(extra_per_day as double), 'low', cast(null as double), 'high', cast(null as double)),
       named_struct('o1', 6, 'o2', 1, 'section', 'Test before moving', 'label', 'expected_lift',
                    'text', concat('Expected lift at b = 0.3: ', lift_txt, ' ', u, ' a day (+', format_number(100 * lift / base_per_day, 1),
@@ -239,7 +239,7 @@ rows as (
                                 else concat('Read the result after about ', n_days + maturity_days, ' days.') end,
                    'value', cast(n_days + maturity_days as double), 'low', cast(maturity_days as double), 'high', cast(null as double)),
       named_struct('o1', 6, 'o2', 4, 'section', 'Test before moving', 'label', 'rule',
-                   'text', 'This is a rough estimate. It assumes independent days and no other changes. Keep the move if the lift is above zero at the read date, then scale the rest of the plan in steps.',
+                   'text', 'This rough estimate assumes independent days and no other changes. A positive count alone cannot justify scaling. Compare against a holdout and check the uncertainty before acting.',
                    'value', cast(null as double), 'low', cast(null as double), 'high', cast(null as double))), r -> n_grp > 0),
     filter(array(
       named_struct('o1', 6, 'o2', 0, 'section', 'Test before moving', 'label', 'none',

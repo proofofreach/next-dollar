@@ -1,9 +1,6 @@
-# SHIP.md
+# Release checks
 
-Production-readiness ledger, maintained by the `ship-readiness` skill.
-Item IDs refer to `~/.claude/skills/ship-readiness/references/checklist.md`.
-
-**Verdict:** READY for the `email` and `data` events in a private repo, with L2 blocked on the owner (no `fail` items); open finding under L8: the custom Genie eval is below its threshold · **Last run:** 2026-12-12 · **Events:** `email` (monitoring sends alert email to the installer), `data` (plan ledger stores the installer's login); earlier: `llm` (2026-12-10)
+The sample runs in the installer's Databricks workspace. No public service or ad account integration is deployed. The custom Genie evaluation passed twice after the corrections. [Test results and limitations](docs/tests.md#genie-held-out-evaluation) include the remaining misses. Configure a billing alert before scheduling setup or verification on paid compute.
 
 ## Facts
 
@@ -14,11 +11,13 @@ Item IDs refer to `~/.claude/skills/ship-readiness/references/checklist.md`.
 | Calls LLMs | Yes: `ai_similarity`, `ai_classify`, `ai_query` (Databricks AI Functions) in the setup and verify jobs only | `src/run_sql.py`, `docs/ai-features.md` |
 | Sends email | Yes, when the installer turns monitoring on (`scripts/monitor.sh on`). Databricks sends alert notifications to the installing user. Off by default. | `databricks.yml` alerts, `scripts/monitor.sh` |
 | Stores personal data | Yes, a little: the installer's workspace login in `campaign_map.approved_by`, `plan_ledger.accepted_by` and `cancelled_by`, and `install_state.created_by`, and a free-text `decided_by`, in the installer's own schema. Nothing leaves the workspace. Input data is synthetic or the public Criteo dataset. | `src/loop/10_loop.sql`, `src/mapping/10_map.sql`, `src/nd_runner.py` |
-| Repo visibility | PRIVATE (`proofofreach/next-dollar`) | `detect.sh` 2026-12-10 |
+| Distribution | Install from a reviewed Git commit. Keep workspace files, credentials, logs and customer exports outside the package. | [Setup](README.md) |
 
-## Triggered tiers
+## Publication review
 
-T1-llm, T1-email, T1-data. Not triggered: `first-public` (no URL a stranger can reach; the repo is private), `repo-public` (still private, no outside collaborator), payments.
+- The offline demo contains 80 synthetic campaigns and 675 Criteo sample rows. Its Criteo results have separate [attribution and license terms](README.md#license). The screenshot uses synthetic data.
+- Scan the release branch and its reachable history for secrets and workspace identifiers. Review notebook output and screenshots before sharing them. Avoid archiving an entire working folder.
+- The SQL planner uses attributed outcomes. Check material decisions against the SQL evidence. Genie can misinterpret a requested metric as a change to the planning objective.
 
 ## Items
 
@@ -31,9 +30,9 @@ T1-llm, T1-email, T1-data. Not triggered: `first-public` (no URL a stranger can 
 | L5 sensitive data | pass | Data-flow table in `docs/ai-features.md`: mapping sends campaign names, UTM strings, channel and CRM type; tags send campaign names; the setup agent sends table names, column names and types (no rows, no values); Genie generation sends the repo's benchmark questions. Doc warns that campaign names can hold client or product names. No regulated data in this project. | 2026-12-10 |
 | L6 outages | pass | AI guard in `src/run_sql.py` (`ai_ready`): `enable_ai`, preconditions, and a probe call; on failure it prints `AI skipped (...)`, logs `ai_run_log`, and goes on without failing the job. Runbook step 8 on 2026-12-10: `enable_ai=false` gave three skip lines; `llm_endpoint=does-not-exist` skipped only the setup agent; both jobs ended SUCCESS. `ai_query` uses `failOnError => false`. A cut-off JSON answer (the model looped to `max_tokens` once on 2026-12-10) gets one retry. | 2026-12-10 |
 | L7 model IDs as config | pass | `llm_endpoint` and `embedding_endpoint` are bundle variables (`databricks.yml`); defaults `databricks-meta-llama-3-3-70b-instruct`, `databricks-gte-large-en`. `ai_similarity` and `ai_classify` use Databricks-managed models that Databricks chooses and can change; `ai_similarity` is Public Preview (P11). Deprecation plan: change the variable; the verify job re-runs MA1–MA5 and AO1–AO5 on each run, with the date. Model license: see the notes on each function's docs page (P11–P14). | 2026-12-10 |
-| L8 evals | pass | Value-loop Genie questions added 2026-12-11: two examples, two held-out questions, the trap "Did last month's move prove these campaigns are incremental?" (T4), and the lint `readout_without_status` (an answer that reads `plan_readout` must select `status`). Eval runs in `next_dollar_verify` on 2026-12-12: `demo` 25 of 32 (0.781) and `criteo` 18 of 24 (0.750), 0 lint failures, pass. `custom` 15 of 22 (0.682) and 14 of 22 (0.636), 0 lint failures, **below** `genie_min_pass_rate` 0.70, so the custom verify job fails at `genie_eval`; the misses are listed in `docs/tests.md` (open finding: the custom question set was written for a booked primary outcome, and `auto` now resolves custom to value). While no plan is accepted, the value-loop questions are reported but not graded (layer `loop_no_plan`): the judge rated every such answer BAD or NEEDS_REVIEW on an empty ledger. Other evals: `src/tests/test_mapping_ai.sql` (MA1–MA5: precision and recall against planted links), `src/tests/test_ai_outputs.sql` (AO1–AO5), the Genie eval in `next_dollar_verify` (`src/genie_regression.py`, held-out, trap and regression layers, lints). MA1 is below target and report-only; AI mapping is labeled experimental (docs/mapping.md). | 2026-12-12 |
+| L8 evals | pass | Full runs on 2026-12-12 scored 25/32 for demo and 18/24 for Criteo. Custom scored 15/22 and 14/22 before the fix. Two custom Genie task runs then scored 17/22 with no lint failures. The threshold stayed at 70%. Tests check readout status and separate cases with no accepted plan. [Details](docs/tests.md#genie-held-out-evaluation) | 2026-12-12 |
 | L9 logs | pass | `ai_run_log` (stage, status, reason, model, rows); every output table keeps the model name and a timestamp; `setup_agent_raw` keeps the last raw response; `setup_drafts` is append-only. Retention: tables in the user's own schema; no prompt holds personal data. | 2026-12-10 |
-| L10 rendering | n/a | No app renders model output. The Start here notebook shows campaign names and scores as plain table cells (`display`, widget choice text); it shows no LLM text unless a person displays the setup drafts, and it never runs them. Revisit if the reserved `premium_app` is built. | 2026-12-11 |
+| L10 rendering | n/a | The review renders structured SQL results. The Start here notebook shows campaign names and scores as plain table cells (`display`, widget choice text); it shows no LLM text unless a person displays the setup drafts, and it never runs them. Revisit if the reserved `premium_app` is built. | 2026-12-11 |
 | AI isolation | pass | The build snapshots are now taken by the verify job (stage `verify_ai`, `src/tests/00_snapshot.sql`) before the AI stage, not by the install. Evidence 2026-12-12: `scripts/test_ai_isolation.sh demo` and `criteo` pass, 5 of 5 objects equal; AI1–AI4 pass in `next_dollar_verify` (`run_tests`) on demo, criteo and custom. Earlier: `scripts/test_ai_isolation.sh demo` and `criteo` on 2026-12-10, 5 of 5 objects equal row by row on their keys (numbers within 1e-9 relative, other values exact). AI1–AI4 pass on demo, criteo and custom. `scripts/check_static.sh` exits 0. | 2026-12-12 |
 | E1 SPF/DKIM/DMARC | n/a | The project sends no email itself. Databricks sends alert notifications from its own domain; the project owns no sending domain. | 2026-12-11 |
 | E2 bounces | n/a | Handled by Databricks' notification service; the only recipient is the installing user. | 2026-12-11 |
@@ -45,17 +44,15 @@ T1-llm, T1-email, T1-data. Not triggered: `first-public` (no URL a stranger can 
 | D3 export | pass | Plain SQL: `select * from plan_ledger where accepted_by = '<login>'` (and the other tables of D1). | 2026-12-11 |
 | D4 retention | n/a | Retention is the workspace owner's: the tables live in their schema; this project deletes nothing. Revisit if the project ever stores data outside the installer's workspace. | 2026-12-11 |
 | D5 soft delete | pass | A plan is cancelled, not deleted (`src/loop/16_cancel.sql`: status, cancelled_by, cancelled_at); a map row is corrected by a newer row (newest `approved_at` wins). | 2026-12-11 |
-| D6 uploads | n/a | No uploads. | 2026-12-11 |
+| D6 uploads | n/a | The application has no upload endpoint. | 2026-12-11 |
 | D7 timestamps | pass | `current_timestamp()` in Databricks is UTC; schedules are UTC (`timezone_id: UTC` in `databricks.yml`). | 2026-12-11 |
 | D8 encryption | pass | Unity Catalog managed tables; encryption at rest and in transit is the Databricks platform's (provider setting, not this repo). | 2026-12-11 |
-| D9 CSV imports | n/a | No CSV import; inputs are tables or views. | 2026-12-11 |
+| D9 CSV imports | n/a | Custom inputs are tables or views. The Criteo sample reads a user-supplied TSV file from a volume. | 2026-12-11 |
 | Value-loop claims | pass | Claim limits recorded in `docs/value-loop.md` ("What the loop can and cannot claim"); every surface carries `claim_scope`. Simulation 2026-12-11 (200 seeds, 4 cycles): S1 pass (4.8% of flat tests leave out 0), S2 pass (95.1% to 96.1% coverage), S3 fail (loop at or above hold in 0% of seeds in the saturated world), S4 fail (74% to 76% of the shipped gain), S5 fail (no read at one-tenth volume). So C6 (feedback into the planner) was not built, and the docs say the loop measures and does not improve the plan. Test SC1 (`src/tests/test_loop_sim.sql`) checks the quoted numbers. | 2026-12-11 |
-| Repo exposure (R) | n/a | Repo is PRIVATE; no outside collaborator. Revisit before it goes public. `scan-repo.sh`: no secrets in tracked files, no tracked env files, no CI. | 2026-12-10 |
+| Repo exposure | reviewed | Release history starts from main. The release excludes private WIP history, job logs, raw datasets and local workspace state. The screenshot and example contain sample data. | 2026-12-12 |
 
-L6 evidence: `next_dollar_setup -t demo` with `enable_ai=false` and with `llm_endpoint=does-not-exist` (2026-12-10); results in the README Tests section. `scan-repo.sh` (2026-12-10): no secrets in tracked files, no tracked env files, no CI.
+See [verification](docs/tests.md) for the setup and outage checks.
 
-## Accepted risks
+## Paid workspace prerequisite
 
-| ID | Accepted by | Reason | Revisit when |
-|---|---|---|---|
-| L2 | not yet accepted: owner decision pending | Free Edition workspace, on-demand jobs only, bounded calls per run (L1). | Before any paid workspace runs the setup or verify job on a schedule. |
+The workspace owner controls billing alerts. The sample runs used on-demand compute on Free Edition. No paid schedule or spending limit was configured.

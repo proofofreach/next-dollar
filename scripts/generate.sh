@@ -35,6 +35,10 @@ MAT="${ND_MATURITY:-${GEN##*/}}"; MAT="${MAT:-$M}"
 [[ "$MAT" == auto ]] && MAT=0
 mkdir -p resources/generated
 python3 scripts/build_genie.py --catalog "$CAT" --schema "$SCH" --dataset "$D" --currency "$CUR" > "resources/generated/$T.geniespace.json"
-python3 scripts/build_dashboard.py --dataset "$D" --primary "$PRI" --maturity-days "$MAT" --currency "$CUR" > "resources/generated/$T.lvdash.json"
+# Workspace-specific links stay in the ignored deployment folder.
+REVIEW_URL_FILE="$(dirname "$OVR")/review-url"
+REVIEW_URL=""
+if [[ -f "$REVIEW_URL_FILE" ]]; then REVIEW_URL=$(cat "$REVIEW_URL_FILE"); fi
+python3 scripts/build_dashboard.py --notebook-url "$REVIEW_URL" --dataset "$D" --primary "$PRI" --maturity-days "$MAT" --currency "$CUR" > "resources/generated/$T.lvdash.json"
 echo "generated: resources/generated/$T.{geniespace,lvdash}.json for $CAT.$SCH (dataset $D, primary $PRI, maturity $MAT, currency $CUR)"
 echo "$PRI/$MAT" > "resources/generated/$T.layout"

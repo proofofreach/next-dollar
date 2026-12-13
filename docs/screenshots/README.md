@@ -1,11 +1,5 @@
-# Screenshots
+# Budget review screenshot
 
-The owner captures these by hand. The executor of iteration 4 could not sign in to the workspace UI.
+[budget-review.png](budget-review.png) shows the synthetic B2B example from the Databricks review notebook. It contains no customer data. The screenshot is 1380 × 950 pixels.
 
-| File | What | Size |
-|---|---|---|
-| `dashboard.png` | The dashboard's first page on the `demo` target | 1600 px wide |
-| `start-here-mapping.png` | Step 4 of the Start here notebook with the choice list open | 1600 px wide |
-| `readout.png` | The dashboard page "Did the move work?" on the `loop` target with one read plan | 1600 px wide |
-
-`scripts/check_static.sh` prints a warning, not a failure, while a file is missing.
+To regenerate it, [test the installed sample notebooks](../tests.md#live-databricks-review). After the checks pass, inspect `data/workspace-review/demo-1380.png` and copy it to `docs/screenshots/budget-review.png`. Keep workspace exports and local test results out of Git.

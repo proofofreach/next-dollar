@@ -1,103 +1,82 @@
-# Next Dollar: Budget Decisions on Databricks
+# Next Dollar · Where should your ad budget go?
 
-Next Dollar checks that your ad spend and CRM data are fit to plan on, reconciles what ad platforms report with your own books, and plans where the next dollar of budget should go.
-It is for analytics engineers who support a marketing team on Databricks.
+Next Dollar helps media buyers **decide whether to move ad spend**. Compare platform results with sales outcomes in Databricks, try a different allocation at the same budget and see what would make it fail. The **SQL evidence** tab is one click away.
 
-![The dashboard on the demo data](docs/screenshots/dashboard.png)
+**Would you buy a $20 lead or a $100 lead?** At this fictional 50-person startup, the cheapest leads cost three times as much per sales opportunity as search. The team spends $60,000 a month across four campaigns. The figures cover 90 days of leads after allowing for the sales lag.
 
-## Try it in 3 steps
+| Channel | Monthly spend | Cost per lead | Opportunities in 90 days | Cost per opportunity |
+|---|---:|---:|---:|---:|
+| Non-brand search | $30,000 | $100 | 90 | $1,000 |
+| LinkedIn | $18,000 | $60 | 36 | $1,500 |
+| Meta | $9,000 | **$20** | 9 | **$3,000** |
+| Review sites | $3,000 | $100 | 18 | $500 |
+
+**Hold the budget and investigate Meta first.** Trace ten leads through the CRM. Did the campaign attract poor fits, lose tracking IDs or miss sales follow-up? Each cause calls for a different fix. Review sites look promising, but only 18 opportunities support that estimate.
+
+**Before moving $1,000 from LinkedIn to search, check win rates.** If sales closes 30% of LinkedIn opportunities and 15% of search opportunities, media spend per customer works out to **$5,000 on LinkedIn vs. $6,667 on search**. That reverses the ranking.
+
+[See the pilot, stop rules and two SQL queries](docs/startup-guide.md) · [Download the interactive offline demo](docs/budget-review.html) and open it locally.
+
+## Try it in Databricks
 
 ```bash
 git clone https://github.com/proofofreach/next-dollar.git && cd next-dollar
-databricks auth login --host https://<your-workspace-url>
+databricks auth login
 scripts/install.sh demo
 ```
 
-The install takes 117 seconds on Free Edition (median of three runs, warm warehouse, 2026-12-11).
-Open the Start here link that the script prints.
+Use a workspace with Unity Catalog and serverless compute, [Databricks CLI](https://docs.databricks.com/aws/en/dev-tools/cli/install) v1.30+, `jq` and Python 3. [Free Edition is for non-commercial use](https://docs.databricks.com/aws/en/getting-started/free-edition-limitations). A [notebook-only install](docs/no-cli.md) is also available with fewer features.
+
+Open the **Budget review dashboard** link printed by the installer. The demo uses a separate synthetic B2B dataset. Here's what to look for.
+
+1. **Check the channel rankings.** Content Syndication has the cheapest lead at $58.52, yet each sales-accepted opportunity costs $2,955. Paid Search costs $1,338 per opportunity. [Run the channel SQL](docs/startup-guide.md#sql-for-the-weekly-review).
+2. **Compare three choices.** Hold spend, cap each campaign change at ±10%, or allow up to ±50%. Total eligible spend stays fixed within rounding. Check the excluded campaigns before applying any figures to your budget.
+3. **Find the break-even point.** Open the interactive stress test and select **Run all**. On the full plan, move the slider from 41% to 40%. The gains from increasing spend stop covering the losses from cuts. The slider represents the share of projected gains you realize, with losses held fixed.
+
+![Databricks notebook comparing a fixed-budget plan with holding spend on synthetic data](docs/screenshots/budget-review.png)
+
+## Run a 20-minute weekly review
+
+| Time | Owner | What to do |
+|---|---|---|
+| 5 min | Analyst | Check the refresh date, unmatched CRM records and excluded spend. Reconcile totals with ad statements and the CRM. |
+| 5 min | Buyer and sales | Open **Attribution & growth**. Pick one disagreement between platform and CRM results. Check win rates and deal sizes. |
+| 5 min | Buyer | Open **Budget review**. Compare the plans and check whether the proposed winners can absorb more spend. |
+| 5 min | Growth lead | Hold, fix a data issue or approve a bounded test. Record the amount, owner, success metric, stop rule and review date. |
+
+Next Dollar never changes an ad account. The buyer applies approved changes manually. CRM attribution alone cannot establish whether ads caused additional sales. After the conversion lag, review spend per new customer and gross profit with finance. Track reporting hours saved separately. Moving money between channels does not reduce total spend.
+
+## How much evidence do you have?
+
+- **Campaign coverage.** The planner requires positive spend and at least 30 attributed conversions per campaign. In the startup example, search and LinkedIn cover 80% of spend. Two campaigns are too few for the built-in test.
+- **Public data.** In the [Criteo case study](docs/findings.md), 158 of 487 eligible campaigns changed cost-per-conversion quartile when we switched from post-click counts to advertiser credit. The campaigns represent separate advertisers.
+- **A plan that loses.** In a [synthetic stress test](docs/truth-scoring.md), the same fixed-budget plan increases pipeline by 8.1% when the model's assumptions hold and reduces it by 1.9% when the top performers are saturated. The planner assumes one response curve across campaigns. It cannot detect saturation.
+- **Follow-up.** Only the default fixed-budget ±50% plan can be accepted in **Start here**. Check the staged daily spend before proceeding. **Did the move work?** compares attributed conversion counts after 28 days plus the conversion lag. It needs at least eight qualifying campaigns and can still be inconclusive. [See test requirements](docs/value-loop.md).
 
 ## Your own data in 3 steps
 
-1. Run `scripts/install.sh custom --schema <name>`.
-2. Open Start here and point it at your tables.
-3. Tick the mapping proposals and build.
+1. Load [three daily inputs](docs/input-contract.md) into Databricks for each campaign. Supply spend, platform conversions and outcomes from your CRM or order system. Date CRM outcomes by the lead or click that produced them. Use one currency and allow for conversion lag.
+2. Run `scripts/install.sh custom --schema growth_budget`. If the schema is empty, the installer exits with code 2. Open **Start here**, connect the tables, review [readiness](docs/readiness.md) and approve correct [campaign links](docs/mapping.md). Rerun the command.
+3. Open **Budget review**. Confirm which outcome the planner uses. By default it uses mapped monetary value when available, otherwise conversion counts. Review warnings and compare the totals with a trusted report before changing spend.
 
-You need the [Databricks CLI](https://docs.databricks.com/aws/en/dev-tools/cli/install) v1.30 or later, `jq` and Python 3, and a workspace with Unity Catalog and serverless compute. Free Edition works; Databricks does not allow commercial use of it.
+The AI/BI dashboard, [review notebook](01_budget_review.py) and Genie use the same [SQL planner](src/core/40_functions.sql). Analysts can inspect `plan_budget`, `budget_summary` and `budget_brief` directly. [See how the model works](docs/how-it-works.md).
 
-## What you get
+<details>
+<summary><strong>Setup, troubleshooting and cleanup</strong></summary>
 
-- **A readiness gate.** Twelve input checks run before the model. A failed hard check stops the build and names every failed check, with the next step ([readiness.md](docs/readiness.md)).
-- **A campaign map.** Booked outcomes join to spend only through approved links. The Start here notebook proposes links; you tick the right ones ([mapping.md](docs/mapping.md)).
-- **A planner and a brief.** `plan_budget`, `budget_summary` and `budget_brief` answer budget what-ifs on your books' numbers, from SQL, the dashboard or the Genie agent ([how-it-works.md](docs/how-it-works.md)).
-- **A value loop.** Accept a plan, move half of it, and later builds read how booked conversions responded, with an interval ([value-loop.md](docs/value-loop.md)).
-- **Monitoring with one command.** `scripts/monitor.sh on demo` turns on three SQL alerts and a daily build ([monitoring.md](docs/monitoring.md)).
+| Issue | What to check |
+|---|---|
+| Wrong workspace | Run `databricks auth login` and select the intended profile with `DATABRICKS_CONFIG_PROFILE`. |
+| Wrong catalog or warehouse | Pass `--catalog`, `--schema` or `--warehouse` to the installer. See [configuration](docs/configuration.md) for saved defaults. |
+| Build stopped | Open `readiness_report`. Fix each failed hard check and rerun the installer. |
+| CRM totals disagree | Check campaign links, deduplication and cohort dates. Supply `readiness_reference` to enable the CRM comparison. |
+| Campaign missing from a plan | Check spend and conversion counts in `campaign_economics` after excluding recent days. |
 
-## What it does not do
+[Monitoring](docs/monitoring.md) is opt-in. Run `scripts/monitor.sh on demo` to enable a daily demo build and alerts for mapping, attribution drift and spend pacing. See [AI features](docs/ai-features.md) and [verification instructions](docs/tests.md#budget-review).
 
-- It does not measure incrementality. Booked outcomes are your own attribution.
-- The planner assumes one response curve for every campaign. It cannot see saturation, and it loses money when the best campaigns are the most saturated ([truth scoring](docs/how-it-works.md#truth-scoring-synthetic-data)).
-- The value loop measures how booked conversions responded. It does not improve the plan: in the simulation the staged loop still lost money where the method fails ([value-loop.md](docs/value-loop.md#simulation)).
-- At low volume the loop cannot read: at about 3.5 booked conversions per campaign per 28 days, no simulated test was readable.
-- Mapping proposals were calibrated on synthetic campaign names. Check every link.
+To remove the demo deployment, run `databricks bundle destroy -t demo`. The `custom` and `criteo` schemas are managed separately. Their data, campaign links and plan history persist after bundle removal.
 
-## The three values
-
-| Value | Default | Set it with |
-|---|---|---|
-| `catalog` | `workspace`, else `main` | `--catalog` |
-| `schema` | `next_dollar_demo`, `next_dollar` (criteo) or `next_dollar_custom` | `--schema` |
-| `warehouse_id` | "Serverless Starter Warehouse", else the first serverless warehouse | `--warehouse` |
-
-The script saves them in `.databricks/bundle/<target>/variable-overrides.json`, so later `databricks bundle` commands need no `--var` (one exception: [configuration.md](docs/configuration.md)). Everything else is optional: [configuration.md](docs/configuration.md).
-
-## Install output
-
-The measured output of `scripts/install.sh demo` on 2026-12-11 (links shortened):
-
-```text
-Workspace https://<workspace> as <you> (profile next-dollar), target demo
-Catalog workspace, schema next_dollar_demo, warehouse <warehouse-id> (saved in .databricks/bundle/demo/variable-overrides.json)
-=== deploy (demo) at 1s ===
-=== build (demo) at 5s: load inputs, campaign map, readiness gate, model, planner, brief, smoke test ===
-Run: …
-  load_inputs: SUCCESS (17 s)
-  mapping: SUCCESS (9 s)
-  readiness_gate: SUCCESS (12 s)
-  gold: SUCCESS (9 s)
-  metric_view: SUCCESS (2 s)
-  planner: SUCCESS (6 s)
-  value_loop: SUCCESS (7 s)
-  brief: SUCCESS (3 s)
-  scenarios: SUCCESS (17 s)
-  response_fit: SUCCESS (3 s)
-  smoke_test: SUCCESS (3 s)
-  truth_scoring: SUCCESS (11 s)
-=== input checks: 1 warn, 11 pass ===
-WARN unmatched_queue: 4 CRM campaigns have booked sales-accepted opportunities but no mapped ad campaign. Map them in campaign_map or mark them not_paid. See unmatched_campaigns. Next step: Tick the mapping proposals in step 4 of the Start here notebook, or mark the campaigns not paid.
-=== done in 117s ===
-Start here: https://<workspace>/#workspace/Users/<you>/.bundle/next-dollar/demo/files/00_start_here
-Dashboard: https://<workspace>/dashboardsv3/…/published
-Genie agent: https://<workspace>/genie/rooms/…
-Job next_dollar_build: https://<workspace>/jobs/…
-Job next_dollar_setup: https://<workspace>/jobs/…
-Job next_dollar_simulate: https://<workspace>/jobs/…
-Job next_dollar_verify: https://<workspace>/jobs/…
-Full test suite (optional): databricks bundle run next_dollar_verify -t demo
-```
-
-## Remove it
-
-```bash
-databricks bundle destroy -t demo
-```
-
-This removes what the bundle created. The `criteo` and `custom` schemas are not bundle-managed: your input tables, `campaign_map` and the plan ledger stay. Drop the schema yourself if you want the data gone.
-
-## More
-
-- [How it works](docs/how-it-works.md): the model, the Databricks features, the Criteo case study and truth scoring.
-- [Tests](docs/tests.md): the verify job, the on-demand test scripts and the Genie evaluation.
-- [Input contract](docs/input-contract.md), [readiness](docs/readiness.md), [mapping](docs/mapping.md), [value loop](docs/value-loop.md), [monitoring](docs/monitoring.md), [AI features](docs/ai-features.md), [configuration](docs/configuration.md).
+</details>
 
 ## License
 

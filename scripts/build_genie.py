@@ -26,7 +26,11 @@ DATASET_NOTES = {
         "Spend is in cost units, not a currency: Criteo's cost field is a transformed price, and the build indexes it so that the 30-day total across all campaigns is 1,000,000 cost units. Say 'cost units' when you quote spend or a cost. Dates are a placeholder calendar starting 2017-01-01.",
         "Here platform conversions are every conversion after a click; booked conversions are the ones the advertiser credited to Criteo. There is no booked value.",
     ],
-    "custom": [],
+    "custom": [
+        "The primary metric can change with the data. In budget_summary, a loss measured in conversions must explicitly pass "
+        "score_on => 'booked', including when optimize_on => 'platform'. Otherwise loss_vs_reference_plan may be money. "
+        "For a loss measured in money pass score_on => 'value'. Check the unit before reporting a loss.",
+    ],
 }
 
 CORE_INSTRUCTIONS = [
@@ -44,19 +48,25 @@ CORE_INSTRUCTIONS = [
     "arguments: 'add X' (an amount of money) -> extra_budget => X; 'cut X' -> extra_budget => -X; 'add 10%' or 'next 10%' -> extra_pct => 0.10; 'cut 20%' -> extra_pct => -0.20; "
     "'let campaigns double' -> max_scale => 2.0; 'allow pausing' -> min_scale => 0; 'pessimistic curve' -> elasticity => 0.3; 'optimistic curve' -> "
     "elasticity => 0.7; 'plan on leads' or 'on the platform numbers' -> optimize_on => 'platform'; 'plan on opportunities' -> optimize_on => 'booked'; "
-    "'plan on pipeline' -> optimize_on => 'value'. Leave other arguments out. To plan on the primary outcome, leave optimize_on out. Never pass NULL or the "
-    "string 'NULL' as an argument. For counts of "
-    "campaigns by cap_status or by direction of change, query plan_budget(...) rows.",
-    "To judge a plan made on platform numbers, read loss_vs_reference_plan (total shortfall), loss_pct_of_reference and share_of_gain_kept from budget_summary. "
-    "loss_at_current_budget is the part that exists before any new money. Never divide a loss by gain_from_extra_budget, and never say the new money alone "
-    "loses that share.",
-    "When the user asks for a brief, a summary to forward, a recommendation for leadership, how to test a move, how long a test takes or when to read it, "
-    "call budget_brief(...) with the same budget "
-    "and cap arguments. Present the text rows in seq order under their section names, as short paragraphs or bullets. Use the text as written. Do not add "
-    "numbers that are not in the rows. Do not drop the Caveats or the Test before moving sections.",
+    "'plan on pipeline' -> optimize_on => 'value'. Never pass NULL or the string 'NULL'.",
+    "Keep allocation and reporting separate. Set optimize_on ONLY if the user explicitly chooses a planning objective. "
+    "For a budget change with no objective, omit optimize_on even if the user asks for booked conversions or pipeline. "
+    "Return booked_after for the resulting count or value_after for the resulting value from budget_summary. "
+    "For a gain or shortfall in a specified unit, set score_on ('booked' for counts or 'value' for money) independently of optimize_on. "
+    "For a platform-led plan, loss_vs_reference_plan is the total shortfall against planning for that unit. "
+    "loss_at_current_budget predates new spend. Never divide the shortfall by gain_from_extra_budget or attribute all of it to new spend.",
+    "Use plan_budget for campaign counts and rankings, never budget_brief. Count rows with cap_status = 'at_max' for the upper cap "
+    "or 'at_min' for the lower cap. Only filter cap_status for explicit cap questions. A change to the allowed limits sets min_scale or max_scale "
+    "without filtering any campaigns. Rank spend changes across the full eligible plan. "
+    "For largest cuts sort spend_change ascending, for largest increases descending. Select campaign_id and spend_change and limit to the requested number.",
+    "Use budget_brief for a leadership brief or proposed experiment only. For a full brief, present all text rows in seq order under their sections, "
+    "including Caveats and Test before moving. For duration or timing of a proposed test, return only label, text and value from section "
+    "'Test before moving' in seq order. Distinguish test_days from read_after_days, which includes the conversion lag. "
+    "Use the requested budget and caps. Do not invent numbers.",
     "The curve exponent b is an assumption, not an estimate. With one b for every campaign the plan ranks campaigns by average outcome per unit of spend and the caps "
     "decide how far money moves. When asked how sure we are, show b = 0.3, 0.5 and 0.7 (scenario_summary has all three for the rebalance and the next 10%) "
-    "and say the curve is assumed.",
+    "and say the curve is assumed. Never substitute the next 10% for a different budget. For a specific curve or a custom change, "
+    "use budget_summary with the requested elasticity and exact change, not scenario_summary.",
     "When quoting a what-if, state the assumptions used: b, caps, objective and the period in days.",
     "cap_status has exactly three values: 'at_max' (at the upper cap), 'at_min' (at the lower cap) and 'inside'.",
     "The data does not run to today. It ends on run_settings.as_of_date. Never use current_date(), now() or today in a query. "
@@ -291,6 +301,24 @@ ORDER BY read_type"""),
          f"""SELECT plan_id, accepted_at, accepted_by, decided_by, extra_pct, holdout_share, effective_from, read_after
 FROM {S}.plan_ledger WHERE status = 'accepted' ORDER BY accepted_at DESC"""),
     ]
+    # Keep these examples outside the sample question list so benchmark IDs remain stable.
+    if dataset == "custom":
+        examples += [
+            ("Report the projected booked count and spend after an 8% expansion under our default strategy.",
+             f"SELECT booked_after, budget_after FROM {S}.budget_summary(extra_pct => 0.08)"),
+            ("Measure the shortfall in CRM conversions if we allocate a 6% cut by vendor results.",
+             f"SELECT loss_vs_reference_plan FROM {S}.budget_summary(extra_pct => -0.06, optimize_on => 'platform', score_on => 'booked')"),
+            ("Count campaigns pinned to the minimum spend after a 12% reduction.",
+             f"SELECT COUNT(*) AS campaigns FROM {S}.plan_budget(extra_pct => -0.12) WHERE cap_status = 'at_min'"),
+            ("By channel, how many campaigns reach the upper spending cap with an extra 75K?",
+             f"SELECT channel, COUNT(*) AS campaigns FROM {S}.plan_budget(extra_budget => 75000) WHERE cap_status = 'at_max' GROUP BY channel"),
+            ("Where are the four largest spending reductions if the budget shrinks by 9% and each campaign must retain a quarter of its spend?",
+             f"SELECT campaign_id, spend_change FROM {S}.plan_budget(extra_pct => -0.09, min_scale => 0.25) ORDER BY spend_change ASC LIMIT 4"),
+            ("Show the three biggest spend increases when no campaign can grow by more than 30%.",
+             f"SELECT campaign_id, spend_change FROM {S}.plan_budget(max_scale => 1.3) ORDER BY spend_change DESC LIMIT 3"),
+            ("When could we evaluate a proposed 7% expansion, including the reporting delay?",
+             f"SELECT label, text, value FROM {S}.budget_brief(extra_pct => 0.07) WHERE section = 'Test before moving' ORDER BY seq"),
+        ]
     benchmarks = benchmarks + [
         ("On which data date can we read the booked result of the newest plan?",
          f"SELECT read_type, status, read_after, days_until_readable FROM {S}.plan_readout WHERE plan_id = {newest} AND read_type <> 'early_platform'"),
@@ -370,7 +398,7 @@ def build(catalog, schema, dataset, currency=None):
             "metric_views": [{"identifier": f"{S}.reconciliation_metrics"}],
         },
         "instructions": {
-            "text_instructions": [{"id": i_ids[0], "content": instructions}],
+            "text_instructions": [{"id": i_ids[0], "content": ["\n\n".join(instructions)]}],
             "example_question_sqls": [{"id": i, "question": [q], "sql": [s]} for i, (q, s) in zip(i_ids[1:], examples)],
             "sql_functions": [{"id": i, "identifier": f"{S}.{f}"} for i, f in zip(ids(3, "c"), ["budget_brief", "budget_summary", "plan_budget"])],
         },

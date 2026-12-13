@@ -8,6 +8,7 @@
 """
 import argparse
 import json
+from pathlib import Path
 
 DATASETS = {
     "demo": {"platform": "leads", "booked": "sales-accepted opportunities", "booked_short": "opportunities",
@@ -101,6 +102,13 @@ CLAIM_SCOPE = ("Booked outcomes are your own attribution. This shows how they re
                "It does not show incrementality.")
 
 
+def table(name, ds, cols, title, desc, p):
+    return chart(name, ds, [field(c) for c, _, _ in cols],
+                 {"version": 2, "widgetType": "table",
+                  "encodings": {"columns": [dict({"fieldName": c, "displayName": n}, **({"format": f} if f else {})) for c, n, f in cols]},
+                  "frame": frame(title, desc)}, p)
+
+
 def loop_page():
     """The page "Did the move work?": accepted plans (src/loop/10_loop.sql), predicted against measured change, the
     measured b beside the assumed 0.5, and the two halves. Every dataset runs with an empty ledger."""
@@ -130,11 +138,6 @@ FROM plan_readout_lines l JOIN plan_ledger p USING (plan_id)
 WHERE l.read_type IN ('booked', 'observational')
 GROUP BY ALL
 ORDER BY accepted_on DESC, direction, arm"""
-    def table(name, ds, cols, title, desc, p):
-        return chart(name, ds, [field(c) for c, _, _ in cols],
-                     {"version": 2, "widgetType": "table",
-                      "encodings": {"columns": [dict({"fieldName": c, "displayName": n}, **({"format": f} if f else {})) for c, n, f in cols]},
-                      "frame": frame(title, desc)}, p)
     layout = [
         text("loop-header", "## Did the move work?\n\nWhen you accept a plan in the Start here notebook (step 6), the campaigns it moves are split at random "
              "into two halves: one moves now, one holds. Later builds compare the two halves in booked conversions. Read the status first. "
@@ -170,7 +173,138 @@ ORDER BY accepted_on DESC, direction, arm"""
     return layout, datasets
 
 
-def build(dataset, primary):
+def review_pages(dataset, primary, notebook_url=None):
+    """Native AI/BI widgets. Use the same allocations as the notebook and show the exact source SQL."""
+    folder = Path(__file__).resolve().parents[1] / "src/review"
+    prefix, marker, _ = (folder / "snapshot.sql").read_text().partition(",\nallocations as (")
+    if not marker:
+        raise ValueError("Missing shared plans CTE in snapshot.sql")
+    common = prefix + "\n" + (folder / "comparison.sql").read_text()
+    value = primary == "value"
+    synthetic = dataset == "demo" and value
+    replacements = {
+        "hidden outcome": """, c.v0 * ((1 + c.kappa) * spend_after
+             / (c.kappa * c.s0 + spend_after) - 1) as hidden""",
+        "hidden curves": """join (select campaign_id, s0, v0, kappa from sample_truth_curves
+        where world = 'hill_saturated_winners') c using (campaign_id)""",
+        "saturation": ", sum(hidden) as saturated",
+        "synthetic result": ", saturated",
+    }
+    for name, expression in replacements.items():
+        common = common.replace("/* " + name + " */", expression if synthetic else "")
+    common = "\n".join(line.rstrip() for line in common.splitlines() if line.strip()) + "\n"
+    summary = "select * from review order by plan_id"
+    response = """select plan, pct / 100d as realization, gains * pct / 100d - losses as net
+from review cross join (select explode(sequence(0, 100, 5)) as pct)
+order by plan, realization"""
+    flips = """, moves as (
+  select campaign_id, channel, spend_before,
+         max(spend_after) filter (where plan_id = 0) - spend_before as primary_move,
+         max(spend_after) filter (where plan_id = 2) - spend_before as platform_move
+  from plans group by campaign_id, channel, spend_before
+)
+select *, abs(primary_move - platform_move) as gap from moves
+where primary_move * platform_move < 0 and (select count(*) from review) = 3
+order by gap desc, campaign_id limit 10"""
+    health = """select r.mature_through as spend_through, r.period_days as spend_days,
+       r.as_of_date as data_through, e.eligible, e.campaigns, e.budget,
+       case when c.checks <> 12 or c.failed > 0 or not c.matches then 'Stop and rebuild'
+            when c.warnings > 0 or c.skipped > 0 then 'Review inputs'
+            else 'Checks passed' end as action, c.warnings, c.skipped
+from run_settings r
+cross join (select count_if(reliable) as eligible, count(*) as campaigns,
+                   sum(round(spend, 2)) filter (where reliable) as budget from campaign_economics) e
+cross join (select count(distinct check_id) as checks, count_if(status = 'fail') as failed,
+                   count_if(status = 'warn') as warnings,
+                   count_if(status = 'pass' and value is null
+                            and check_id in ('crm_tieout','immature_cohorts')) as skipped,
+                   bool_and(as_of_date = (select as_of_date from run_settings)
+                            and mature_through = (select date_sub(as_of_date, maturity_days) from run_settings)) as matches
+            from readiness_report) c"""
+    issues = """select check_id,
+       case when status = 'pass' then 'Not checked' else upper(status) end as result,
+       detail, next_step
+from readiness_report
+where status <> 'pass' or (value is null and check_id in ('crm_tieout', 'immature_cohorts'))
+order by case status when 'fail' then 0 when 'warn' then 1 else 2 end, check_id"""
+    datasets = [{"name": "ds_review_" + key, "displayName": title, "queryLines": lines(query)}
+                for key, title, query in [
+                    ("plan", "Compare fixed budgets", common + summary),
+                    ("stress", "Response sensitivity", common + response),
+                    ("flips", "Opposite campaign moves", common + flips),
+                    ("health", "Input coverage", health),
+                    ("issues", "Checks to review", issues)]]
+    unit = DATASETS[dataset]["value"] if value else DATASETS[dataset]["booked"]
+    source = {"demo": "Synthetic B2B", "criteo": "Criteo · 2017", "custom": "Your campaigns"}[dataset]
+    caption = ("Compare changes in **" + unit + "** against keeping current spend. "
+               "Each cap applies per campaign. Spend is in " + MONEY_UNIT + ". "
+               "Use **SQL evidence** to check the numbers.")
+    if notebook_url:
+        caption += f" [Open the interactive stress test]({notebook_url}) and select **Run all**."
+    fmt = dict(MONEY0 if value else INT, decimalPlaces={"type": "max", "places": 2})
+    spend = dict(MONEY0, decimalPlaces={"type": "max", "places": 2})
+    cols = [("plan", "Plan", None), ("decision", "Next step", None),
+            ("shifted", "Spend shifted", spend), ("modeled", "Base change", fmt)]
+    if synthetic:
+        cols.append(("saturated", "If saturated", fmt))
+    cols += [("break_even", "Break-even", PCT1)]
+    comparison = table("review-plans", "ds_review_plan", cols, "Which plan merits a test?",
+                       "Compare equal budgets. " + ("The saturation case uses hidden synthetic curves. " if synthetic else "") +
+                       "Over 100% means even the full projected gain falls short.", pos(0, 3, 12, 5))
+    query = comparison["widget"]["queries"][0]["query"]
+    query["fields"].append(field("plan_id"))
+    query["orders"] = [{"direction": "ASC", "expression": "`plan_id`"}]
+    palette = [{"value": label, "color": color} for label, color in [
+        ("Rebalance ±50%", "#007B69"), ("Smaller moves ±10%", "#2772B4"), ("Platform count ±50%", "#B44232")]]
+    layout = [
+        text("review-header", f"# Should we move the budget? · {source}\n\n{caption}", pos(0, 0, 12, 3)),
+        comparison,
+        chart("review-stress", "ds_review_stress", [field(x) for x in ("realization", "net", "plan")],
+              {"version": 3, "widgetType": "line",
+               "encodings": {"x": {"fieldName": "realization", "scale": {"type": "quantitative"},
+                                    "displayName": "Share of projected gains realized", "format": PCT0},
+                             "y": {"fieldName": "net", "scale": {"type": "quantitative"},
+                                   "displayName": "Change in " + unit, "format": fmt},
+                             "color": {"fieldName": "plan", "scale": {"type": "categorical", "mappings": palette},
+                                       "displayName": "Plan"}},
+               "frame": frame("What if raises fall short?",
+                              "Losses from cuts stay fixed. Below zero, holding spend wins. This is a scenario, not a probability.")},
+              pos(0, 8, 6, 8)),
+        table("review-flips", "ds_review_flips",
+              [("campaign_id", "Campaign", None), ("channel", "Channel", None),
+               ("primary_move", "Books", spend), ("platform_move", "Platform", spend)],
+              "Where the two plans disagree", "Largest opposite spend changes at ±50%. Positive adds spend. Negative cuts it.",
+              pos(6, 8, 6, 8)),
+        table("review-health", "ds_review_health",
+              [("action", "Input status", None), ("spend_through", "Spend through", None),
+               ("spend_days", "Spend days", NUM0), ("data_through", "Data through", None),
+               ("eligible", "Eligible", NUM0), ("campaigns", "Total", NUM0), ("budget", "Budget", spend),
+               ("warnings", "Warnings", NUM0), ("skipped", "Not checked", NUM0)],
+              "What the plan covers", "Positive spend and at least 30 booked conversions. If the comparison is empty, check the build.",
+              pos(0, 16, 12, 4)),
+        table("review-issues", "ds_review_issues", [("result", "Status", None), ("check_id", "Check", None),
+              ("detail", "Finding", None), ("next_step", "Next step", None)],
+              "Before changing spend", "Resolve warnings and verify missing comparisons. No rows means all checks passed.",
+              pos(0, 20, 12, 5)),
+        text("review-limit", "**Model assumptions** · Each campaign’s outcome scales with the square root of spend. "
+             "Booked outcomes reflect advertiser attribution. A gain here does not establish incremental impact. "
+             "Check the staged daily cost in Start here before accepting.", pos(0, 25, 12, 3))]
+    flips_query = layout[3]["widget"]["queries"][0]["query"]
+    flips_query["fields"].append(field("gap"))
+    flips_query["orders"] = [{"direction": "DESC", "expression": "`gap`"}]
+    evidence = [text("sql-header", "# SQL evidence\n\nRun in the installed schema. Start with the shared query, then append one ending. "
+                     "The curve only changes gains on raises. Break-even equals losses divided by gains.", pos(0, 0, 12, 3))]
+    y = 3
+    for key, title, statement in [("plans", "Shared query", common), ("compare", "Plan comparison", summary),
+                                  ("stress", "Sensitivity curve", response), ("switch", "Opposite moves", flips),
+                                  ("coverage", "Coverage · standalone", health), ("checks", "Input checks · standalone", issues)]:
+        height = 4 + (len(statement.splitlines()) + 1) // 2
+        evidence.append(text("sql-" + key, f"### {title}\n\n```sql\n{statement.strip()}\n```", pos(0, y, 12, height)))
+        y += height
+    return layout, evidence, datasets
+
+
+def build(dataset, primary, notebook_url=None):
     cfg = DATASETS[dataset]
     value = primary == "value"
     lab = {"value": f"Planned on {cfg['value']}", "booked": f"Planned on {cfg['booked_short']}", "platform": f"Planned on {cfg['platform']}"}
@@ -232,9 +366,9 @@ ORDER BY world, plan"""
 
     header = ("# Where should the next dollar go?\n\n"
               "**Platform** counts are what the ad platforms report. **Booked** counts are what your own books credit to each campaign. "
-              "The gap between them changes which campaigns look efficient. "
+              "Check input warnings before acting. "
               "The plans assume one diminishing-returns curve for every campaign (outcome grows with spend^0.5) and keep each campaign "
-              "within 50% to 150% of today's spend. Under that assumption the plan is a ranking by average outcome per unit of spend. "
+              "within 50% to 150% of today's spend. If efficient campaigns are saturated, moving spend can hurt. Compare smaller moves in the Budget review notebook. "
               "Ask the linked Genie agent for any other budget, cap or assumption, or for a brief. "
               f"Spend, costs and value are in {MONEY_UNIT}.")
     if value:
@@ -295,7 +429,9 @@ ORDER BY world, plan"""
         return w
 
     # Input checks and the unmatched queue: one row above the footer on every dataset.
-    readiness_sql = """SELECT check_id, severity, status, value, threshold, detail, next_step
+    readiness_sql = """SELECT check_id, severity,
+       CASE WHEN status = 'pass' AND value IS NULL AND check_id IN ('crm_tieout', 'immature_cohorts')
+            THEN 'not checked' ELSE status END AS status, value, threshold, detail, next_step
 FROM readiness_report
 ORDER BY CASE status WHEN 'fail' THEN 0 WHEN 'warn' THEN 1 ELSE 2 END, check_id"""
     unmatched_sql = """SELECT side, campaign_id, campaign_name, booked_value, booked_conversions, spend
@@ -456,10 +592,13 @@ ORDER BY side, size_rank"""
                      {"name": "ds_weekly", "displayName": "Reconciliation by week", "queryLines": lines(weekly_sql)}]
 
     loop_layout, loop_datasets = loop_page()
-    datasets += loop_datasets
+    review, evidence, review_datasets = review_pages(dataset, primary, notebook_url)
+    datasets += loop_datasets + review_datasets
     return {
         "datasets": datasets,
-        "pages": [{"name": "overview", "displayName": "Next dollar", "pageType": "PAGE_TYPE_CANVAS", "layoutVersion": "GRID_V1", "layout": layout},
+        "pages": [{"name": "budget_review", "displayName": "Budget review", "pageType": "PAGE_TYPE_CANVAS", "layoutVersion": "GRID_V1", "layout": review},
+                  {"name": "evidence", "displayName": "SQL evidence", "pageType": "PAGE_TYPE_CANVAS", "layoutVersion": "GRID_V1", "layout": evidence},
+                  {"name": "overview", "displayName": "Attribution & growth", "pageType": "PAGE_TYPE_CANVAS", "layoutVersion": "GRID_V1", "layout": layout},
                   {"name": "value_loop", "displayName": "Did the move work?", "pageType": "PAGE_TYPE_CANVAS", "layoutVersion": "GRID_V1",
                    "layout": loop_layout}],
         "uiSettings": {"theme": {
@@ -479,12 +618,13 @@ if __name__ == "__main__":
     ap.add_argument("--primary", choices=["value", "booked"], default=None)
     ap.add_argument("--maturity-days", type=int, default=None, help="resolved maturity_days (default: the dataset's)")
     ap.add_argument("--currency", default=None, help="ISO 4217 code, or none for plain numbers")
+    ap.add_argument("--notebook-url", help="Workspace link for the interactive review")
     ap.add_argument("--sql", action="store_true")
     a = ap.parse_args()
     set_currency(a.currency or DATASETS[a.dataset]["currency"])
     if a.maturity_days is not None:
         DATASETS[a.dataset]["maturity_days"] = a.maturity_days
-    d = build(a.dataset, a.primary or DATASETS[a.dataset]["primary"])
+    d = build(a.dataset, a.primary or DATASETS[a.dataset]["primary"], a.notebook_url)
     if a.sql:
         for ds in d["datasets"]:
             print(f"-- {ds['name']}\n" + "".join(ds["queryLines"]).rstrip() + ";\n")

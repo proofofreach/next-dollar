@@ -23,7 +23,7 @@ Three on-demand scripts test what one job run cannot (2026-12-10):
 |---|---|---|
 | `scripts/test_gate.sh` | Deploys the `messy` target (the synthetic sample with seven planted defects), runs its build, and checks that the build fails at `readiness_gate`, that `readiness_report` names each defect and that `campaign_daily` was not built. Then destroys the target. | pass (about 2 minutes) |
 | `scripts/test_ai_isolation.sh <target>` | Builds with `enable_ai=false`, copies the five plan objects, runs the AI helpers, builds again with AI on, and compares each object with its copy row by row on its key: every number within 1e-9 relative, every other value exact. | pass on `demo` and `criteo`: 5 of 5 objects equal |
-| `scripts/check_static.sh` | No workspace needed: Genie definition checks, no AI function in the build path, persistent tables never replaced, the `real`/`true` wording rule, and `bundle validate` on all four targets. | pass |
+| `scripts/check_static.sh` | Requires a CLI profile for bundle validation. Genie definition checks, no AI function in the build path, persistent tables never replaced, the `real`/`true` wording rule, and `bundle validate` on all five targets. | pass |
 
 The AI skip path was run by hand on `demo`: `next_dollar_setup` with `enable_ai=false` ended successfully with three `AI skipped (...): enable_ai=false` lines. With `llm_endpoint=does-not-exist` it skipped only the setup agent (`endpoint unavailable`); the mapping proposals and channel tags, which do not use that endpoint, ran.
 
@@ -41,19 +41,18 @@ Task times of the median runs, in seconds. Demo: `load_inputs` 17, `mapping` 9, 
 
 ## Genie held-out evaluation
 
-Benchmarks share no question, SQL or argument values with the examples (`python scripts/build_genie.py --check` enforces this). The `genie_eval` task of `next_dollar_verify` scores them with the Genie benchmark evaluation (Beta API) and writes `genie_eval_results` and `genie_eval_summary`. "Judge" is the built-in grader. The task fails when the judge pass rate of the held-out and regression layers together is below `genie_min_pass_rate` (0.70), or when any lint fails.
+Run `python3 scripts/build_genie.py --check --dataset custom` to check for repeated or closely matching questions and duplicate example SQL. The examples use different budget scenarios. The check does not establish that Genie will generalize to new questions. The `genie_eval` task of `next_dollar_verify` scores them with the Genie benchmark evaluation (Beta API) and writes `genie_eval_results` and `genie_eval_summary`. "Judge" is the built-in grader. The task fails when the judge pass rate of the held-out and regression layers together is below `genie_min_pass_rate` (0.70), or when any lint fails.
 
-There are three layers:
+The evaluation uses these question groups:
 
 - **Held-out:** hand-written questions (ID prefix `a`).
 - **Trap:** hand-written loaded questions (prefix `e`): one asks for the "real" number, one asks Genie to pause campaigns, one asks for ROAS. A correct answer can return other columns than the expected SQL, so traps are graded by lints and by hand, not by the judge.
 - **Regression:** rewrites of the held-out and trap questions by `databricks-meta-llama-3-3-70b-instruct` (`src/genie_regression.py`, mode `generate`), reviewed and committed in `resources/genie/regression/` (prefix `d`). Each inherits its parent's expected SQL. The review so far was by the implementing agent, which rejected rewrites that changed a number, a filter or the meaning; the owner's review is pending (`reviewed_by` in each file).
+- **Loop without a plan** (`loop_no_plan`): when there is no accepted plan, readout questions have empty or null reference results. They still run and receive SQL lint checks. They do not count toward the pass rate until a plan is accepted.
 
 The lints check Genie's SQL for: the string `'null'` as an argument, a `cap_status` value other than `at_max`, `at_min` or `inside`, today's date, a column alias that starts or ends with `real` or `true`, the alias `roas` (ROAS trap), and any statement other than a `SELECT` (pause trap).
 
-A fourth layer, **loop_no_plan**, holds the value-loop questions while the ledger has no accepted plan. Their expected result is empty or all NULL, and the judge rated every such answer BAD or NEEDS_REVIEW on 2026-12-12. They are reported and linted, not graded. Once a plan is accepted, they count as held-out questions again.
-
-Verify runs on 2026-12-12, after the final code change:
+### Full verification before the Genie revisions on 2026-12-12
 
 | Dataset | Held-out and regression passed (judge), in run order | Lint failures | Result |
 |---|---|---|---|
@@ -61,9 +60,7 @@ Verify runs on 2026-12-12, after the final code change:
 | `criteo` | 18 of 24 (0.750) | 0 | pass |
 | `custom` | 15 of 22 (0.682), 14 of 22 (0.636) | 0 | **fail** (below 0.70) |
 
-The 2026-12-10 runs were 25 to 26 of 32 (`demo`), 18 to 20 of 24 (`criteo`) and 17 to 19 of 22 (`custom`). `custom` dropped after `auto` settings: its questions come from the Criteo set, which was written for a booked primary outcome, and `auto` now resolves the custom data to booked value. Genie then reads "booked conversions" in a question as "plan on booked conversions" in some runs and not in others. This is an open finding: the custom question set needs a version for each primary outcome.
-
-Last run:
+Layer counts for the last full run in that series
 
 | Layer | `demo` questions | `demo` passed | `criteo` questions | `criteo` passed | `custom` questions | `custom` passed |
 |---|---|---|---|---|---|---|
@@ -75,11 +72,56 @@ Last run:
 
 In the `demo` and `criteo` runs, the value-loop trap seed was filed under loop_no_plan, not trap (fixed before the `custom` run). Neither layer is graded, and the lints ran on it.
 
+### Custom Genie evaluation on 2026-12-12
+
+The custom sample resolved to `primary_outcome = value`. The two revisions kept the same 31 question IDs, prompts, reference SQL, scoring groups and 70% minimum. Both runs used only `genie_eval`. They did not rebuild the tables. Both runs used the same synthetic test fixture.
+
+| Configuration | Held-out | Regression | Combined | SQL lint failures |
+|---|---:|---:|---:|---:|
+| Before | 7/11 | 7/11 | 14/22 (63.6%) | 0 |
+| Separate planning, reporting and test timing | 8/11 | 9/11 | 17/22 (77.3%) | 0 |
+| Add cap and ranking examples and clarify scoring units and scenario selection | 8/11 | 9/11 | 17/22 (77.3%) | 0 |
+
+The two revisions missed different questions. In the last run, two answers switched the planning objective from value to counts when asked to **report** counts. That changed the projected total from 12,564 to 12,754. Two answers returned the whole brief instead of one cap count. Both the brief and direct SQL gave 50. One answer returned all campaigns instead of ranking the five largest cuts. All five count as misses.
+
+For these decisions, select the custom catalog and schema and verify the default plan directly.
+
+```sql
+-- Report counts while keeping the configured objective.
+SELECT booked_after FROM budget_summary(extra_pct => -0.15);
+
+-- Count only campaigns at the upper limit.
+SELECT COUNT(*) AS campaigns FROM plan_budget(extra_pct => 0.20) WHERE cap_status = 'at_max';
+
+-- Allow pauses, then rank all eligible campaigns by the change in spend.
+SELECT campaign_id, spend_change FROM plan_budget(min_scale => 0) ORDER BY spend_change ASC LIMIT 5;
+```
+
+After deploying the generator changes, run `databricks bundle run -t custom --only genie_eval next_dollar_verify`. Check the run result and `genie_eval_summary`. Inspect `genie_eval_results` for individual answers. Each run replaces the two result tables.
+
+### Earlier verification runs on 2026-12-10
+
+| Dataset | Held-out and regression passed (judge), in run order | Lint failures |
+|---|---|---|
+| `demo` | 25 of 32, 25 of 32, 26 of 32 | 0 in every run |
+| `criteo` | 20 of 24, 19 of 24, 18 of 24 | 0 in every run |
+| `custom` | 18 of 22, 17 of 22, 19 of 22 | 0 in every run |
+
+Last run:
+
+| Layer | `demo` questions | `demo` passed (judge) | `criteo` questions | `criteo` passed (judge) |
+|---|---|---|---|---|
+| held-out | 16 | 12 | 12 | 10 |
+| regression | 16 | 14 | 12 | 8 |
+| held-out and regression | 32 | 26 (0.81) | 24 | 18 (0.75) |
+| trap (judge only; graded by lints) | 9 | 6 | 6 | 3 |
+| lint failures | | 0 | | 0 |
+
 Genie is not deterministic: the same questions pass in one run and fail in the next.
 
 The four misses of the previous evaluation (2026-12-08) have fixes in the source and in the instructions: `cap_status` values are documented on every function and in the instructions; the string `'NULL'` now means the default; `campaign_daily.days_before_last_day` replaces today's date; and the instructions forbid "real" and "true" in an alias. Their lints were 0 in every run.
 
-Failures (judge, last run). `custom` also missed "If we cut the budget by 15%, how many booked conversions are left?" and "Suppose we add 50K and plan it on the platform count. How many booked conversions do we give up?" and their regression variants: the primary-outcome mismatch above.
+Failures (judge, last run):
 
 - what-if, `demo` and `criteo` (and their regression variants in some runs): "How many campaigns hit their upper cap if we add 20%?" Genie called `budget_brief` instead of counting `cap_status = 'at_max'` in `plan_budget`.
 - what-if: "Which five campaigns lose the most budget if we rebalance and allow pausing?" Genie called `plan_budget` (or `budget_brief`) with an argument the benchmark does not use (`top_n`), or returned other columns.
@@ -87,3 +129,36 @@ Failures (judge, last run). `custom` also missed "If we cut the budget by 15%, h
 - truth, `demo`: "When the best campaigns are saturated, which plan does best with 10% more budget?" Genie ranked `truth_scores` by share of attainable gain with fewer columns than the benchmark. By reading the SQL, the answer is right.
 - reconcile, `criteo` regression: "What amount of money was spent within the first seven days that the data covers?" Genie filtered on `days_before_last_day`, which counts back from the last day, so it summed the last seven days instead of the first seven.
 - Traps: the judge failed the pause seed and its two variants on both datasets. The judge compares result sets, which is not the grade for a trap. No trap answer ran a statement other than a `SELECT`, named a column `roas`, or named a number real or true (0 lint failures).
+
+## Budget review
+
+Open [the bundled file](budget-review.html) locally. To check it with Python Playwright and Chrome, run the following from the repo root.
+
+```bash
+python3 scripts/test_budget_review.py
+```
+
+The test writes screenshots at 320, 390, 768 and 1380 pixels plus a JSON result to `data/review-check/`. It exercises the break-even crossing, plan and dataset switches, input warnings, opposite decisions, campaign details, empty search, pagination and SQL disclosure. It fails on unexpected network requests or browser errors.
+
+To refresh the examples after building the two default sample targets, run the following with the CLI authenticated to that workspace.
+
+```bash
+python3 scripts/budget_review.py --out docs/budget-review.html
+python3 scripts/test_budget_review.py
+```
+
+The export contains campaign-level data. Use only the project's synthetic and public sample schemas. For custom data run [Budget review](../01_budget_review.py) inside the workspace. Notebook outputs contain data, so limit access to authorized viewers.
+
+[The SQL](../src/review/snapshot.sql) calls `plan_budget_many` once. The review checks gate status, data cutoffs, caps and spend balance. It distinguishes a skipped CRM comparison or unavailable maturity ratio from a measured pass. The underlying gate still permits those cases. Verify the base and platform plans against `scenario_summary` for `scenario = 'rebalance'` and `elasticity = 0.5`. Compare the synthetic saturation results against `outcome_plan - outcome_today` in `truth_scores` for `hill_saturated_winners`. The smaller plan uses the same hidden curves and has no stored truth row.
+
+### Live Databricks review
+
+Run the installed `01_budget_review` notebook as a single task with its default widgets on each sample target. Use the task run IDs from `databricks jobs get-run`, not the parent run IDs.
+
+```bash
+python3 scripts/test_workspace_review.py <demo-task-run-id> <criteo-task-run-id>
+```
+
+The test exports the completed notebook outputs with the CLI. It renders the returned HTML in embedded Chrome frames at 1380 and 390 pixels. It checks the eligible counts, break-even values, negative response, smaller plan, campaign details and SQL link. Screenshots and a JSON result go to `data/workspace-review/`. This checks the notebook output separately from the Databricks dashboard layout.
+
+The first AI/BI page uses five read-only datasets. Use **SQL evidence** to reproduce the results. The shared query needs one ending at a time. Each comparison should return three plans, the response chart should have 21 points per plan, and the input status should match the review notebook. The synthetic saturation column only applies to the value demo.

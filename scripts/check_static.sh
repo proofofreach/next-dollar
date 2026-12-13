@@ -34,8 +34,16 @@ hits=$(grep -rnE "premium_(connectors|app|marketplace)" src scripts resources | 
 [[ -z "$hits" ]] && ok "premium_* variables are not read" || { bad "a file reads a premium_* variable"; echo "$hits"; }
 
 # 6. The false claim is gone.
-hits=$(grep -rn --exclude-dir=.git --exclude-dir=.databricks --exclude=check_static.sh "puts their output to work" .)
-[[ -z "$hits" ]] && ok "no 'puts their output to work'" || { bad "false claim present"; echo "$hits"; }
+# Previous check logs quote the banned phrase. Scan every release source, including
+# untracked additions, without traversing ignored local datasets or test output.
+if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+  hits=$(git grep -n --untracked -F "puts their output to work" -- . ':!scripts/check_static.sh')
+else
+  hits=$(grep -rn --exclude-dir=.databricks --exclude-dir=data --exclude=check_static.sh "puts their output to work" .)
+fi
+scan_status=$?
+(( scan_status <= 1 )) || bad "cannot scan sources for the withdrawn claim"
+[[ -z "$hits" ]] && ok "withdrawn claim absent" || { bad "false claim present"; echo "$hits"; }
 
 # 7. Wording: booked numbers are never called real or true. Allowed: trap questions, their regression variants and the
 #    instructions about them (scripts/build_genie.py and the generated Genie JSON), the lint names in src/genie_regression.py.
@@ -45,7 +53,7 @@ hits=$(grep -rniE "\b(real|true) (conversions?|cpa|pipeline|numbers?|opportunit|
 
 # 8. The bundle validates on every target, and the target table in scripts/generate.sh matches databricks.yml.
 for t in demo criteo custom messy loop; do
-  if out=$(databricks bundle validate -t "$t" -o json 2>&1); then
+  if out=$(databricks bundle validate -t "$t" -o json); then
     ok "bundle validate -t $t"
     want=$(jq -r '.variables | "\(.dataset.value) \(.currency.value) \(.primary_outcome.value) \(.maturity_days.value)"' <<<"$out")
     got=$(ND_CATALOG=x ND_SCHEMA=y bash -c "scripts/generate.sh $t" | sed -E 's/.*dataset ([a-z]+), primary ([a-z]+), maturity ([a-z0-9]+), currency ([A-Za-z]+).*/\1 \4 \2 \3/')
@@ -56,11 +64,11 @@ for t in demo criteo custom messy loop; do
 done
 for t in demo criteo custom messy loop; do scripts/generate.sh "$t" >/dev/null; done
 
-# 9. Docs: every relative link and image path in README.md and docs/*.md exists (a missing screenshot only warns);
+# 9. Docs: every relative link and image path in README.md and docs/*.md exists;
 #    README.md has at most 120 lines, the first install command in its first 25 lines, and no table longer than 6 rows.
 out=$(python3 - <<'PY'
 import os, re, sys
-bad, warn = [], []
+bad = []
 for f in ["README.md"] + sorted("docs/" + x for x in os.listdir("docs") if x.endswith(".md")):
     base = os.path.dirname(f)
     text = re.sub(r"```.*?```", "", open(f).read(), flags=re.S)
@@ -70,7 +78,7 @@ for f in ["README.md"] + sorted("docs/" + x for x in os.listdir("docs") if x.end
             continue
         p = os.path.normpath(os.path.join(base, t))
         if not os.path.exists(p):
-            (warn if "screenshots/" in p else bad).append(f"{f}: {m.group(1)}")
+            bad.append(f"{f}: {m.group(1)}")
 r = open("README.md").read().split("\n")
 if len(r) > 120: bad.append(f"README.md has {len(r)} lines (max 120)")
 if not any("scripts/install.sh" in l for l in r[:25]): bad.append("README.md: no install command in the first 25 lines")
@@ -81,7 +89,6 @@ for l in r + [""]:
     else:
         if rows - 2 > 6: bad.append(f"README.md: a table has {rows - 2} rows (max 6)")
         rows = 0
-for w in warn: print("WARN missing screenshot (owner adds it): " + w)
 for b in bad: print("BAD " + b)
 sys.exit(1 if bad else 0)
 PY
