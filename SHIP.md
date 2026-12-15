@@ -49,7 +49,14 @@ The sample runs in the installer's Databricks workspace. No public service or ad
 | D8 encryption | pass | Unity Catalog managed tables; encryption at rest and in transit is the Databricks platform's (provider setting, not this repo). | 2026-12-11 |
 | D9 CSV imports | n/a | Custom inputs are tables or views. The Criteo sample reads a user-supplied TSV file from a volume. | 2026-12-11 |
 | Value-loop claims | pass | Claim limits recorded in `docs/value-loop.md` ("What the loop can and cannot claim"); every surface carries `claim_scope`. Simulation 2026-12-11 (200 seeds, 4 cycles): S1 pass (4.8% of flat tests leave out 0), S2 pass (95.1% to 96.1% coverage), S3 fail (loop at or above hold in 0% of seeds in the saturated world), S4 fail (74% to 76% of the shipped gain), S5 fail (no read at one-tenth volume). So C6 (feedback into the planner) was not built, and the docs say the loop measures and does not improve the plan. Test SC1 (`src/tests/test_loop_sim.sql`) checks the quoted numbers. | 2026-12-11 |
-| Repo exposure | reviewed | Release history starts from main. The release excludes private WIP history, job logs, raw datasets and local workspace state. The screenshot and example contain sample data. | 2026-12-12 |
+| R1 secrets in history | pass | `gitleaks detect` on a fresh single-branch clone of `release/budget-review`: 41 commits, no leaks. | 2026-12-15 |
+| R2 rotated secrets | n/a | No secret was found in the release history. | 2026-12-15 |
+| R3 self-hosted runners | pass | `gh api repos/proofofreach/next-dollar/actions/runners`: 0. | 2026-12-15 |
+| R4, R5 workflows | n/a | The repo has no GitHub Actions workflows. Revisit when one is added. | 2026-12-15 |
+| R6 internal material | pass | Release history starts from main and excludes the private WIP history, job logs, raw datasets and local workspace state. A search of the full release history for home paths, workspace hosts, tokens and owner identifiers found none. The screenshot contains synthetic data. | 2026-12-15 |
+| R7 license | pass | `LICENSE` (Apache-2.0). Criteo-derived results are marked CC BY-NC-SA 4.0 in `README.md`. | 2026-12-15 |
+| R8 disclosure contact | blocked | `SECURITY.md` points to GitHub private vulnerability reporting. Enable that setting when the repo becomes public. | 2026-12-15 |
+| R9 branch protection | blocked | Set on `main` when the repo becomes public. There are no outside collaborators. | 2026-12-15 |
 
 See [verification](docs/tests.md) for the setup and outage checks.
 
