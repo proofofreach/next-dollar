@@ -55,8 +55,8 @@ The sample runs in the installer's Databricks workspace. No public service or ad
 | R4, R5 workflows | n/a | The repo has no GitHub Actions workflows. Revisit when one is added. | 2026-12-15 |
 | R6 internal material | pass | Release history starts from main and excludes the private WIP history, job logs, raw datasets and local workspace state. A search of the full release history for home paths, workspace hosts, tokens and owner identifiers found none. The screenshot contains synthetic data. | 2026-12-15 |
 | R7 license | pass | `LICENSE` (Apache-2.0). Criteo-derived results are marked CC BY-NC-SA 4.0 in `README.md`. | 2026-12-15 |
-| R8 disclosure contact | blocked | `SECURITY.md` points to GitHub private vulnerability reporting. Enable that setting when the repo becomes public. | 2026-12-15 |
-| R9 branch protection | blocked | Set on `main` when the repo becomes public. There are no outside collaborators. | 2026-12-15 |
+| R8 disclosure contact | pass | `SECURITY.md` points to GitHub private vulnerability reporting. `gh api repos/ProofOfReach/next-dollar/private-vulnerability-reporting`: enabled. | 2026-12-15 |
+| R9 branch protection | pass | `main` blocks force pushes and deletion (`gh api .../branches/main/protection`). There are no outside collaborators. | 2026-12-15 |
 
 See [verification](docs/tests.md) for the setup and outage checks.
 
