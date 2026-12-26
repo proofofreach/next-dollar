@@ -59,15 +59,15 @@ dbutils.widgets.dropdown("accept_plan", "no", YN, "6 Accept the plan")
 
 def choices_now(table, col):
     try:
-        return [r[0] for r in spark.sql(f"select distinct {col} from {table} where {col} is not null order by 1").collect()]
+        return [r[0] for r in spark.sql(f"select distinct {col} from {table} where {col} is not null order by 1 limit 1000").collect()]
     except Exception:
         return []
 
 
 def make_choice_widgets():
     CS0 = f"{dbutils.widgets.get('catalog')}.{dbutils.widgets.get('schema')}"
-    approve = ["(none)", "(all suggested)"] + [c for c in choices_now(f"{CS0}.mapping_review_choices", "choice")][:1000]
-    not_paid = ["(none)"] + [c for c in choices_now(f"{CS0}.mapping_review_choices", "campaign_choice")][:1000]
+    approve = ["(none)", "(all suggested)"] + choices_now(f"{CS0}.mapping_review_choices", "choice")
+    not_paid = ["(none)"] + choices_now(f"{CS0}.mapping_review_choices", "campaign_choice")
     dbutils.widgets.multiselect("approve", "(none)", approve, "4 Approve these links")
     dbutils.widgets.multiselect("not_paid", "(none)", not_paid, "4 Not paid media")
     return len(approve) - 2
