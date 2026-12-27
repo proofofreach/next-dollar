@@ -230,8 +230,10 @@ if not inputs_ready() or not spark.catalog.tableExists(f"{CS}.unmatched_campaign
     print("Do steps 2 and 3 first.")
 else:
     before = spark.sql(f"select choice from {CS}.mapping_review_choices").collect() if spark.catalog.tableExists(f"{CS}.mapping_review_choices") else []
-    names = spark.sql(f"select count(*) from {CS}.input_source_campaigns").collect()[0][0] * spark.sql(f"select count(*) from {CS}.input_crm_campaigns").collect()[0][0]
-    if names == 0:
+    names_missing = spark.sql(f"""select
+        (select count(*) from {CS}.input_source_campaigns) = 0
+        or (select count(*) from {CS}.input_crm_campaigns) = 0 as names_missing""").collect()[0][0]
+    if names_missing:
         print("No campaign names found. Proposals compare IDs only. Fill input_source_campaigns and input_crm_campaigns.")
     runner().run_stage("propose")
     spark.sql(nd_runner.CHOICES_SQL.format(CS=CS))
