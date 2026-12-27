@@ -236,8 +236,7 @@ else:
     runner().run_stage("propose")
     spark.sql(nd_runner.CHOICES_SQL.format(CS=CS))
     after = spark.sql(f"select choice from {CS}.mapping_review_choices").collect()
-    n_unmatched = spark.sql(f"select count(distinct crm_campaign_id) from {CS}.mapping_review_choices").collect()[0][0]
-    n_sugg = spark.sql(f"select count_if(suggested) from {CS}.mapping_review_choices").collect()[0][0]
+    n_unmatched, n_sugg = spark.sql(f"select count(distinct crm_campaign_id), count_if(suggested) from {CS}.mapping_review_choices").collect()[0]
     print(f"{n_unmatched} unmatched CRM campaigns; {n_sugg} suggested links.")
     if sorted(r[0] for r in before) != sorted(r[0] for r in after):
         # The list changed: rebuild the two multiselect widgets in the next cell (a widget cannot be removed and made in one cell).
